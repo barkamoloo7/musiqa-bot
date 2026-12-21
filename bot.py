@@ -1,300 +1,205 @@
 import asyncio
+import html
+import logging
 import os
+import tempfile
+
+import yt_dlp
 from aiohttp import web
 from aiogram import Bot, Dispatcher, types, F
-from aiogram.filters import CommandStart
+from aiogram.client.default import DefaultBotProperties
+from aiogram.filters import CommandStart, Command
 from aiogram.types import FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton, BotCommand
-import yt_dlp
+
+logging.basicConfig(level=logging.INFO)
 
 # Render.com Environment Variables bo'limidan BOT_TOKEN ni o'qiydi
 TOKEN = os.getenv("BOT_TOKEN")
 
-bot = Bot(token=TOKEN)
+bot = Bot(token=TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
 dp = Dispatcher()
 
 user_lang = {}
-search_results = {}
+search_results = {}  # (chat_id, message_id) -> qo'shiqlar
 
 TEXTS = {
     "uz_lat": {
-        "welcome": (
-            "Assalomu alaykum!\n\n"
-            "Men siz izlagan musiqangizni topishga yordam beraman 🎵\n\n"
-            "Qo‘shiq topish uchun menga <b>qo‘shiq nomi</b> yoki <b>ijrochi ismini</b> yozib yuboring.\n\n"
-            "👤 <b>Bot egasi:</b> Muhammadamin"
-        ),
+        "welcome": "Assalomu alaykum!\n\nMen siz izlagan musiqangizni topishga yordam beraman 🎵\n\n"
+                   "<b>Qo‘shiq nomi</b> yoki <b>ijrochi ismini</b> yozib yuboring.\n\n"
+                   "👤 <b>Bot egasi:</b> Muhammadamin",
         "searching": "🔎 «{query}» qidirilmoqda...",
         "choose": "Natijalar:\n\n{list}\nKerakli qo‘shiq raqamini tanlang:",
         "downloading": "⏳ Yuklab olinmoqda...",
         "not_found": "❌ Kechirasiz, qo‘shiqni topib bo‘lmadi. Boshqa nom bilan urinib ko‘ring.",
-        "about": "ℹ️ <b>Bot haqida</b>\n\nBu bot musiqalarni topib, MP3 formatda yuklab beradi.\n👤 <b>Bot egasi:</b> Muhammadamin"
+        "expired": "Natija eskirgan, qaytadan qidiring.",
+        "about": "ℹ️ <b>Bot haqida</b>\n\nBu bot musiqalarni topib, MP3 formatda yuklab beradi.\n"
+                 "👤 <b>Bot egasi:</b> Muhammadamin",
     },
     "uz_cyr": {
-        "welcome": (
-            "Ассалому алайкум!\n\n"
-            "Мен сиз излаган мусиқангизни топишга ёрдам бераман 🎵\n\n"
-            "Қўшиқ топиш учун менга <b>қўшиқ номи</b> ёки <b>ижрочи исмини</b> ёзиб юборинг.\n\n"
-            "👤 <b>Бот эгаси:</b> Муҳаммадамин"
-        ),
+        "welcome": "Ассалому алайкум!\n\nМен сиз излаган мусиқангизни топишга ёрдам бераман 🎵\n\n"
+                   "<b>Қўшиқ номи</b> ёки <b>ижрочи исмини</b> ёзиб юборинг.\n\n"
+                   "👤 <b>Бот эгаси:</b> Муҳаммадамин",
         "searching": "🔎 «{query}» қидирилмоқда...",
         "choose": "Натижалар:\n\n{list}\nКеракли қўшиқ рақамини танланг:",
         "downloading": "⏳ Юклаб олинмоқда...",
         "not_found": "❌ Кечирасиз, қўшиқни топиб бўлмади. Бошқа ном билан уриниб кўринг.",
-        "about": "ℹ️ <b>Бот ҳақида</b>\n\nБу бот мусиқаларни топиб, MP3 форматда юклаб беради.\n👤 <b>Бот эгаси:</b> Муҳаммадамин"
+        "expired": "Натижа эскирган, қайтадан қидиринг.",
+        "about": "ℹ️ <b>Бот ҳақида</b>\n\nБу бот мусиқаларни топиб, MP3 форматда юклаб беради.\n"
+                 "👤 <b>Бот эгаси:</b> Муҳаммадамин",
     },
     "ru": {
-        "welcome": (
-            "Здравствуйте!\n\n"
-            "Я помогу вам найти нужную музыку 🎵\n\n"
-            "Чтобы найти песню, отправьте мне <b>название песни</b> или <b>имя исполнителя</b>.\n\n"
-            "👤 <b>Владелец бота:</b> Muhammadamin"
-        ),
-        "searching": "🔎 Поиск «{query}»...",
-        "choose": "Результаты:\n\n{list}\nВыберите номер нужной песни:",
-        "downloading": "⏳ Скачивание...",
-        "not_found": "❌ Извините, песня не найдена. Попробуйте другое название.",
-        "about": "ℹ️ <b>О боте</b>\n\nЭтот бот ищет и скачивает музыку в формате MP3.\n👤 <b>Владелец бота:</b> Muhammadamin"
+        "welcome": "Здравствуйте!\n\nЯ помогу найти нужную музыку 🎵\n\n"
+                   "Напишите <b>название песни</b> или <b>имя исполнителя</b>.\n\n"
+                   "👤 <b>Владелец бота:</b> Мухаммадамин",
+        "searching": "🔎 Ищу «{query}»...",
+        "choose": "Результаты:\n\n{list}\nВыберите номер песни:",
+        "downloading": "⏳ Загружаю...",
+        "not_found": "❌ Не удалось найти песню. Попробуйте другое название.",
+        "expired": "Результаты устарели, повторите поиск.",
+        "about": "ℹ️ <b>О боте</b>\n\nБот ищет музыку и отправляет её в MP3.\n"
+                 "👤 <b>Владелец:</b> Мухаммадамин",
     },
-    "en": {
-        "welcome": (
-            "Hello!\n\n"
-            "I will help you find the music you are looking for 🎵\n\n"
-            "To find a song, send me the <b>song name</b> or <b>artist</b>.\n\n"
-            "👤 <b>Bot owner:</b> Muhammadamin"
-        ),
-        "searching": "🔎 Searching for «{query}»...",
-        "choose": "Results:\n\n{list}\nSelect the number of the song:",
-        "downloading": "⏳ Downloading...",
-        "not_found": "❌ Sorry, the song could not be found. Try another name.",
-        "about": "ℹ️ <b>About the bot</b>\n\nThis bot searches and downloads music as MP3.\n👤 <b>Bot owner:</b> Muhammadamin"
-    }
 }
 
 
-def get_lang_keyboard():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="🇺🇿 O'zbekcha", callback_data="lang_uz_lat"),
-            InlineKeyboardButton(text="🇺🇿 Ўзбекча", callback_data="lang_uz_cyr"),
-        ],
-        [
-            InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang_ru"),
-            InlineKeyboardButton(text="🇺🇸 English", callback_data="lang_en"),
-        ]
-    ])
+def t(user_id, key, **kwargs):
+    return TEXTS[user_lang.get(user_id, "uz_lat")][key].format(**kwargs)
 
 
-def get_banner_path():
-    for filename in ["banner.png", "banner.jpg", "banner.jpeg"]:
-        if os.path.exists(filename):
-            return filename
-    return None
+def lang_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="O‘zbekcha", callback_data="l:uz_lat"),
+        InlineKeyboardButton(text="Ўзбекча", callback_data="l:uz_cyr"),
+        InlineKeyboardButton(text="Русский", callback_data="l:ru"),
+    ]])
 
 
-def get_base_ydl_opts():
-    return {
-        'quiet': True,
-        'no_warnings': True,
-        'noplaylist': True,
-        'socket_timeout': 20,
-        'nocheckcertificate': True,
+def search_songs(query):
+    opts = {"quiet": True, "noplaylist": True, "ignoreerrors": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(f"scsearch20:{query}", download=False)
+    # 60 soniyagacha parchalar va 15 daqiqadan uzun mikslar chiqarib tashlanadi
+    songs = [e for e in (info or {}).get("entries", [])
+             if e and 60 < (e.get("duration") or 0) <= 900]
+    return [{"title": e.get("title") or "Audio",
+             "artist": e.get("uploader") or "",
+             "duration": int(e["duration"]),
+             "url": e["webpage_url"]} for e in songs[:10]]
+
+
+def download_song(url, folder):
+    opts = {
+        "quiet": True,
+        "noplaylist": True,
+        "format": "bestaudio[format_id!*=preview]",
+        "outtmpl": os.path.join(folder, "%(id)s.%(ext)s"),
+        "postprocessors": [{"key": "FFmpegExtractAudio",
+                            "preferredcodec": "mp3",
+                            "preferredquality": "192"}],
     }
-
-
-def search_songs(query: str, limit: int = 10):
-    """SoundCloud'dan 10 ta qo'shiq ro'yxatini oladi"""
-    ydl_opts = get_base_ydl_opts()
-    ydl_opts['extract_flat'] = 'in_playlist'
-
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(f"scsearch{limit}:{query}", download=False)
-        entries = info.get('entries', []) if info else []
-        results = []
-        for entry in entries:
-            if entry and (entry.get('url') or entry.get('id')):
-                results.append({
-                    'title': entry.get('title', "Noma'lum"),
-                    'url': entry.get('url'),
-                    'duration': entry.get('duration')
-                })
-        return results
-
-
-def download_by_url(url: str):
-    """Tanlangan havola bo'yicha MP3 yuklab oladi"""
-    os.makedirs("downloads", exist_ok=True)
-    ydl_opts = get_base_ydl_opts()
-    ydl_opts.update({
-        'format': 'bestaudio/best',
-        'outtmpl': 'downloads/%(id)s.%(ext)s',
-        'retries': 3,
-        'postprocessors': [{
-            'key': 'FFmpegExtractAudio',
-            'preferredcodec': 'mp3',
-            'preferredquality': '128',
-        }],
-    })
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+    with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)
-        filename = ydl.prepare_filename(info)
-        mp3_file = os.path.splitext(filename)[0] + ".mp3"
-        return mp3_file, info.get('title', 'Musiqa')
-
-
-def build_results_keyboard(count: int):
-    buttons = [
-        InlineKeyboardButton(text=str(i + 1), callback_data=f"dl_{i}")
-        for i in range(count)
-    ]
-    rows = [buttons[i:i + 5] for i in range(0, len(buttons), 5)]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-async def set_bot_commands():
-    commands = [
-        BotCommand(command="start", description="Botni ishga tushirish / Restart"),
-        BotCommand(command="lang", description="Tilni o'zgartirish / Change language"),
-        BotCommand(command="about", description="Bot egasi / About"),
-    ]
-    await bot.set_my_commands(commands)
+    return os.path.join(folder, f"{info['id']}.mp3")
 
 
 @dp.message(CommandStart())
-@dp.message(F.text == "/lang")
-async def start_handler(message: types.Message):
-    caption_text = TEXTS["uz_lat"]["welcome"]
-    photo_path = get_banner_path()
-
-    if photo_path:
-        photo = FSInputFile(photo_path)
-        await message.answer_photo(
-            photo=photo,
-            caption=caption_text,
-            parse_mode="HTML",
-            reply_markup=get_lang_keyboard()
-        )
+async def start(message: types.Message):
+    text = t(message.from_user.id, "welcome")
+    if os.path.exists("banner.png"):
+        await message.answer_photo(FSInputFile("banner.png"), caption=text,
+                                   reply_markup=lang_keyboard())
     else:
-        await message.answer(
-            caption_text,
-            parse_mode="HTML",
-            reply_markup=get_lang_keyboard()
-        )
+        await message.answer(text, reply_markup=lang_keyboard())
 
 
-@dp.message(F.text == "/about")
-async def about_handler(message: types.Message):
-    lang_code = user_lang.get(message.from_user.id, "uz_lat")
-    await message.answer(TEXTS[lang_code]["about"], parse_mode="HTML")
+@dp.message(Command("lang"))
+async def choose_lang(message: types.Message):
+    await message.answer("Til / Тил / Язык:", reply_markup=lang_keyboard())
 
 
-@dp.callback_query(F.data.startswith("lang_"))
-async def language_selected(callback: types.CallbackQuery):
-    lang_code = callback.data.replace("lang_", "")
-    user_lang[callback.from_user.id] = lang_code
-    welcome_text = TEXTS[lang_code]["welcome"]
-    photo_path = get_banner_path()
-
-    await callback.message.delete()
-    if photo_path:
-        photo = FSInputFile(photo_path)
-        await callback.message.answer_photo(
-            photo=photo,
-            caption=welcome_text,
-            parse_mode="HTML"
-        )
-    else:
-        await callback.message.answer(welcome_text, parse_mode="HTML")
-    await callback.answer()
+@dp.message(Command("about"))
+async def about(message: types.Message):
+    await message.answer(t(message.from_user.id, "about"))
 
 
-@dp.message(F.text)
-async def search_handler(message: types.Message):
-    lang_code = user_lang.get(message.from_user.id, "uz_lat")
-    query = message.text.strip()
+@dp.callback_query(F.data.startswith("l:"))
+async def set_lang(call: types.CallbackQuery):
+    user_lang[call.from_user.id] = call.data[2:]
+    await call.answer("✅")
+    await call.message.answer(t(call.from_user.id, "welcome"))
 
-    status_msg = await message.answer(TEXTS[lang_code]["searching"].format(query=query))
 
+@dp.message(F.text & ~F.text.startswith("/"))
+async def search(message: types.Message):
+    uid = message.from_user.id
+    query = message.text.strip()[:100]
+    status = await message.answer(t(uid, "searching", query=html.escape(query)))
     try:
-        results = await asyncio.to_thread(search_songs, query, 10)
-        if not results:
-            await status_msg.edit_text(TEXTS[lang_code]["not_found"])
-            return
-
-        search_results[message.from_user.id] = results
-
-        list_text = ""
-        for idx, item in enumerate(results, 1):
-            title = item['title'][:60]
-            list_text += f"{idx}. {title}\n"
-
-        await status_msg.edit_text(
-            TEXTS[lang_code]["choose"].format(list=list_text),
-            reply_markup=build_results_keyboard(len(results))
-        )
-    except Exception as e:
-        await status_msg.edit_text(TEXTS[lang_code]["not_found"])
-        print(f"Qidiruv xatoligi: {e}")
-
-
-@dp.callback_query(F.data.startswith("dl_"))
-async def download_selected(callback: types.CallbackQuery):
-    user_id = callback.from_user.id
-    lang_code = user_lang.get(user_id, "uz_lat")
-    idx = int(callback.data.replace("dl_", ""))
-
-    results = search_results.get(user_id)
-    if not results or idx >= len(results):
-        await callback.answer("Eski qidiruv. Qaytadan qidiring.", show_alert=True)
+        songs = await asyncio.to_thread(search_songs, query)
+    except Exception:
+        logging.exception("Qidiruvda xato")
+        songs = []
+    if not songs:
+        await status.edit_text(t(uid, "not_found"))
         return
 
-    await callback.answer()
-    status_msg = await callback.message.answer(TEXTS[lang_code]["downloading"])
-    file_path = None
+    lines = ""
+    for i, s in enumerate(songs, 1):
+        m, sec = divmod(s["duration"], 60)
+        name = html.escape(f"{s['artist']} - {s['title']}"[:80])
+        lines += f"{i}. {name} ({m}:{sec:02d})\n"
 
+    buttons = [InlineKeyboardButton(text=str(i + 1), callback_data=f"s:{i}")
+               for i in range(len(songs))]
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[buttons[i:i + 5] for i in range(0, len(buttons), 5)])
+
+    search_results[(status.chat.id, status.message_id)] = songs
+    if len(search_results) > 500:  # xotira to'lib ketmasligi uchun
+        search_results.pop(next(iter(search_results)))
+
+    await status.edit_text(t(uid, "choose", list=lines), reply_markup=keyboard)
+
+
+@dp.callback_query(F.data.startswith("s:"))
+async def send_song(call: types.CallbackQuery):
+    uid = call.from_user.id
+    songs = search_results.get((call.message.chat.id, call.message.message_id))
+    if not songs:
+        await call.answer(t(uid, "expired"), show_alert=True)
+        return
+    await call.answer()
+    song = songs[int(call.data[2:])]
+    status = await call.message.answer(t(uid, "downloading"))
     try:
-        url = results[idx]['url']
-        file_path, title = await asyncio.to_thread(download_by_url, url)
-
-        if file_path and os.path.exists(file_path):
-            audio = FSInputFile(file_path)
-            await callback.message.answer_audio(
-                audio=audio,
-                title=title,
-                caption="🎵 @uz_musiqa_qidir1_bot | Egasi: Muhammadamin"
-            )
-            await status_msg.delete()
-        else:
-            await status_msg.edit_text(TEXTS[lang_code]["not_found"])
-    except Exception as e:
-        await status_msg.edit_text(TEXTS[lang_code]["not_found"])
-        print(f"Yuklab olish xatoligi: {e}")
-    finally:
-        if file_path and os.path.exists(file_path):
-            try:
-                os.remove(file_path)
-            except OSError:
-                pass
+        with tempfile.TemporaryDirectory() as folder:
+            path = await asyncio.to_thread(download_song, song["url"], folder)
+            await call.message.answer_audio(
+                FSInputFile(path), title=song["title"],
+                performer=song["artist"], duration=song["duration"])
+        await status.delete()
+    except Exception:
+        logging.exception("Yuklashda xato")
+        await status.edit_text(t(uid, "not_found"))
 
 
-# Render.com Web Service uchun port ochuvchi kichik server
-async def handle(request):
-    return web.Response(text="Bot ishlayapti! Egasi: Muhammadamin")
-
-
-async def start_web_server():
-    app = web.Application()
-    app.router.add_get("/", handle)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    port = int(os.environ.get("PORT", 8080))
-    site = web.TCPSite(runner, "0.0.0.0", port)
-    await site.start()
+async def health(request):
+    return web.Response(text="Bot ishlayapti")
 
 
 async def main():
-    await start_web_server()
-    await set_bot_commands()
-    print("Bot muvaffaqiyatli ishga tushdi!...")
+    # Render Web Service port ochilishini kutadi
+    app = web.Application()
+    app.router.add_get("/", health)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", int(os.getenv("PORT", 10000))).start()
+
+    await bot.set_my_commands([
+        BotCommand(command="start", description="Boshlash"),
+        BotCommand(command="lang", description="Tilni tanlash"),
+        BotCommand(command="about", description="Bot haqida"),
+    ])
     await dp.start_polling(bot)
 
 
