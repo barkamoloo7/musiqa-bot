@@ -84,18 +84,26 @@ def get_banner_path():
 
 
 def search_songs(query: str, limit: int = 10):
-    """YouTube'dan yuklab olmasdan 10 ta qo'shiq ro'yxatini oladi"""
+    """YouTube'dan tezroq 10 ta qo'shiq ro'yxatini oladi"""
     ydl_opts = {
-        'extract_flat': True,
+        'extract_flat': 'in_playlist',
         'quiet': True,
+        'no_warnings': True,
         'noplaylist': True,
+        'socket_timeout': 15,
+        'nocheckcertificate': True,
+        'extractor_args': {
+            'youtube': {
+                'player_client': ['android', 'web']
+            }
+        }
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
-        entries = info.get('entries', [])
+        entries = info.get('entries', []) if info else []
         results = []
         for entry in entries:
-            if entry:
+            if entry and (entry.get('url') or entry.get('id')):
                 results.append({
                     'title': entry.get('title', 'Noma\'lum'),
                     'url': entry.get('url') or f"https://www.youtube.com/watch?v={entry.get('id')}",
@@ -105,19 +113,28 @@ def search_songs(query: str, limit: int = 10):
 
 
 def download_by_url(url: str):
-    """Tanlangan havola bo'yicha MP3 yuklab oladi"""
+    """Tanlangan havola bo'yicha MP3 yuklab oladi (optimallashtirilgan)"""
+    os.makedirs("downloads", exist_ok=True)
     ydl_opts = {
-        'format': 'bestaudio/best',
+        'format': 'bestaudio[ext=m4a]/bestaudio/best',
         'outtmpl': 'downloads/%(id)s.%(ext)s',
         'noplaylist': True,
         'quiet': True,
+        'no_warnings': True,
+        'socket_timeout': 20,
+        'retries': 3,
+        'nocheckcertificate': True,
+        'extractor_args': {
+            'youtube': {
+                'player_client': ['android', 'web']
+            }
+        },
         'postprocessors': [{
             'key': 'FFmpegExtractAudio',
             'preferredcodec': 'mp3',
-            'preferredquality': '192',
+            'preferredquality': '128',
         }],
     }
-    os.makedirs("downloads", exist_ok=True)
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
         filename = ydl.prepare_filename(info)
@@ -126,7 +143,6 @@ def download_by_url(url: str):
 
 
 def build_results_keyboard(count: int):
-    """1 dan 10 gacha bo'lgan 2 qatorli tugmalar yaratadi"""
     buttons = [
         InlineKeyboardButton(text=str(i + 1), callback_data=f"dl_{i}")
         for i in range(count)
@@ -188,7 +204,7 @@ async def language_selected(callback: types.CallbackQuery):
 @dp.message(F.text)
 async def search_handler(message: types.Message):
     lang_code = user_lang.get(message.from_user.id, "uz_lat")
-    query = message.text
+    query = message.text.strip()
 
     status_msg = await message.answer(TEXTS[lang_code]["searching"].format(query=query))
 
@@ -227,20 +243,27 @@ async def download_selected(callback: types.CallbackQuery):
 
     await callback.answer()
     status_msg = await callback.message.answer(TEXTS[lang_code]["downloading"])
+    file_path = None
 
     try:
         url = results[idx]['url']
         file_path, title = await asyncio.to_thread(download_by_url, url)
 
-        audio = FSInputFile(file_path)
-        await callback.message.answer_audio(audio=audio, title=title)
-        await status_msg.delete()
-
-        if os.path.exists(file_path):
-            os.remove(file_path)
+        if file_path and os.path.exists(file_path):
+            audio = FSInputFile(file_path)
+            await callback.message.answer_audio(audio=audio, title=title)
+            await status_msg.delete()
+        else:
+            await status_msg.edit_text(TEXTS[lang_code]["not_found"])
     except Exception as e:
         await status_msg.edit_text(TEXTS[lang_code]["not_found"])
         print(f"Yuklab olish xatoligi: {e}")
+    finally:
+        if file_path and os.path.exists(file_path):
+            try:
+                os.remove(file_path)
+            except OSError:
+                pass
 
 
 # Render.com Web Service uchun port ochuvchi kichik server
