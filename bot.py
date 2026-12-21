@@ -7,6 +7,7 @@ from aiohttp import web
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart
 from aiogram.types import FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton, BotCommand
+from shazamio import Shazam
 import yt_dlp
 
 TOKEN = os.getenv("BOT_TOKEN")
@@ -16,10 +17,11 @@ dp = Dispatcher()
 
 user_lang = {}
 search_results = {}
+shazam_results = {}
 SEARCH_CACHE = {}
-CACHE_TTL = 600  # 10 daqiqa kesh
+CACHE_TTL = 600  # 10 daqiqa
 
-# Bir vaqtda faqat 1 ta yuklab olish (Render 512MB RAM uchun SIGTERM/OOM oldini oladi)
+# Render 512MB RAM uchun bir vaqtda faqat 1 ta yuklash
 download_sem = asyncio.Semaphore(1)
 
 TEXTS = {
@@ -27,19 +29,31 @@ TEXTS = {
         "welcome": (
             "🎧✨ <b>Assalomu alaykum!</b> ✨🎧\n\n"
             "🎵 Men siz izlagan musiqangizni topib, MP3 qilib beraman!\n\n"
-            "🔍 Qo‘shiq topish uchun menga <b>qo‘shiq nomi</b> yoki <b>ijrochi ismini</b> yozib yuboring 👇\n\n"
+            "🔍 <b>Qanday foydalanaman?</b>\n"
+            "• Qo‘shiq nomi yoki ijrochini yozing 👇\n"
+            "• Yoki 🎤 <b>ovozli xabar / audio</b> yuboring — Shazam orqali aniqlab beraman!\n\n"
             "👤 <b>Bot egasi:</b> Muhammadamin"
         ),
         "searching": "🔎⏳ «{query}» qidirilmoqda...",
         "choose": "📋🎶 <b>Topilgan natijalar:</b>\n\n{list}\n\n🔢 Kerakli qo‘shiq raqamini tanlang 👇",
         "downloading": "📥⏳ Yuklab olinmoqda, biroz kuting...",
+        "recognizing": "🎧🔎 Audio tahlil qilinmoqda (Shazam)...",
+        "shazam_found": (
+            "✅🎶 <b>Qo‘shiq aniqlandi!</b>\n\n"
+            "🎵 <b>Nomi:</b> {title}\n"
+            "👤 <b>Ijrochi:</b> {artist}\n\n"
+            "📥 Yuklab olish uchun tugmani bosing 👇"
+        ),
+        "shazam_not_found": "❌😔 Kechirasiz, qo‘shiqni aniqlab bo‘lmadi. Audio aniqroq bo‘lishi kerak.",
         "not_found": "❌😔 Kechirasiz, qo‘shiqni topib bo‘lmadi. Boshqa nom bilan urinib ko‘ring.",
         "error": "⚠️❌ Yuklab olishda xatolik yuz berdi. Boshqa qo‘shiqni tanlab ko‘ring.",
         "timeout": "⏰❌ Vaqt tugadi, qo‘shiq juda sekin yuklanmoqda. Boshqa qo‘shiqni tanlab ko‘ring.",
         "busy": "⏳⏸ Hozir boshqa qo‘shiq yuklanmoqda. Iltimos, biroz kuting...",
+        "dl_btn": "📥🎵 Yuklab olish",
         "about": (
             "ℹ️🤖 <b>Bot haqida</b>\n\n"
             "🎵 Bu bot musiqalarni topib, MP3 formatda yuklab beradi.\n"
+            "🎤 Ovozli xabar orqali Shazam yordamida qo‘shiqni aniqlaydi.\n"
             "⚡ SoundCloud + YouTube zaxira tizimi bilan ishlaydi.\n\n"
             "👤 <b>Bot egasi:</b> Muhammadamin"
         )
@@ -48,19 +62,31 @@ TEXTS = {
         "welcome": (
             "🎧✨ <b>Ассалому алайкум!</b> ✨🎧\n\n"
             "🎵 Мен сиз излаган мусиқангизни топиб, MP3 қилиб бераман!\n\n"
-            "🔍 Қўшиқ топиш учун менга <b>қўшиқ номи</b> ёки <b>ижрочи исмини</b> ёзиб юборинг 👇\n\n"
+            "🔍 <b>Қандай фойдаланаман?</b>\n"
+            "• Қўшиқ номи ёки ижрочини ёзинг 👇\n"
+            "• Ёки 🎤 <b>овозли хабар / аудио</b> юборинг — Shazam орқали аниқлаб бераман!\n\n"
             "👤 <b>Бот эгаси:</b> Муҳаммадамин"
         ),
         "searching": "🔎⏳ «{query}» қидирилмоқда...",
         "choose": "📋🎶 <b>Топилган натижалар:</b>\n\n{list}\n\n🔢 Керакли қўшиқ рақамини танланг 👇",
         "downloading": "📥⏳ Юклаб олинмоқда, бироз кутинг...",
+        "recognizing": "🎧🔎 Аудио таҳлил қилинмоқда (Shazam)...",
+        "shazam_found": (
+            "✅🎶 <b>Қўшиқ аниқланди!</b>\n\n"
+            "🎵 <b>Номи:</b> {title}\n"
+            "👤 <b>Ижрочи:</b> {artist}\n\n"
+            "📥 Юклаб олиш учун тугмани босинг 👇"
+        ),
+        "shazam_not_found": "❌😔 Кечирасиз, қўшиқни аниқлаб бўлмади.",
         "not_found": "❌😔 Кечирасиз, қўшиқни топиб бўлмади. Бошқа ном билан уриниб кўринг.",
         "error": "⚠️❌ Юклаб олишда хатолик юз берди. Бошқа қўшиқни танлаб кўринг.",
-        "timeout": "⏰❌ Вақт тугади, қўшиқ жуда секин юкланмоқда. Бошқа қўшиқни танлаб кўринг.",
+        "timeout": "⏰❌ Вақт тугади, қўшиқ жуда секин юкланмоқда.",
         "busy": "⏳⏸ Ҳозир бошқа қўшиқ юкланмоқда. Илтимос, бироз кутинг...",
+        "dl_btn": "📥🎵 Юклаб олиш",
         "about": (
             "ℹ️🤖 <b>Бот ҳақида</b>\n\n"
             "🎵 Бу бот мусиқаларни топиб, MP3 форматда юклаб беради.\n"
+            "🎤 Овозли хабар орқали Shazam ёрдамида қўшиқни аниқлайди.\n"
             "⚡ SoundCloud + YouTube захира тизими билан ишлайди.\n\n"
             "👤 <b>Бот эгаси:</b> Муҳаммадамин"
         )
@@ -69,19 +95,31 @@ TEXTS = {
         "welcome": (
             "🎧✨ <b>Здравствуйте!</b> ✨🎧\n\n"
             "🎵 Я помогу найти нужную музыку и скачать в MP3!\n\n"
-            "🔍 Отправьте мне <b>название песни</b> или <b>имя исполнителя</b> 👇\n\n"
+            "🔍 <b>Как пользоваться?</b>\n"
+            "• Отправьте название песни или исполнителя 👇\n"
+            "• Или 🎤 <b>голосовое/аудио</b> — определю через Shazam!\n\n"
             "👤 <b>Владелец бота:</b> Muhammadamin"
         ),
         "searching": "🔎⏳ Поиск «{query}»...",
         "choose": "📋🎶 <b>Результаты:</b>\n\n{list}\n\n🔢 Выберите номер нужной песни 👇",
         "downloading": "📥⏳ Скачивание, подождите...",
+        "recognizing": "🎧🔎 Распознавание аудио (Shazam)...",
+        "shazam_found": (
+            "✅🎶 <b>Песня найдена!</b>\n\n"
+            "🎵 <b>Название:</b> {title}\n"
+            "👤 <b>Исполнитель:</b> {artist}\n\n"
+            "📥 Нажмите кнопку для скачивания 👇"
+        ),
+        "shazam_not_found": "❌😔 Извините, не удалось распознать песню.",
         "not_found": "❌😔 Извините, песня не найдена. Попробуйте другое название.",
         "error": "⚠️❌ Ошибка при скачивании. Попробуйте выбрать другую песню.",
-        "timeout": "⏰❌ Время вышло, песня скачивается слишком медленно. Попробуйте другую.",
+        "timeout": "⏰❌ Время вышло, песня скачивается слишком медленно.",
         "busy": "⏳⏸ Сейчас скачивается другая песня. Пожалуйста, подождите...",
+        "dl_btn": "📥🎵 Скачать",
         "about": (
             "ℹ️🤖 <b>О боте</b>\n\n"
             "🎵 Этот бот ищет и скачивает музыку в формате MP3.\n"
+            "🎤 Распознаёт песни из голосовых через Shazam.\n"
             "⚡ Работает через SoundCloud + резерв YouTube.\n\n"
             "👤 <b>Владелец бота:</b> Muhammadamin"
         )
@@ -90,19 +128,31 @@ TEXTS = {
         "welcome": (
             "🎧✨ <b>Hello!</b> ✨🎧\n\n"
             "🎵 I will help you find and download music as MP3!\n\n"
-            "🔍 Send me the <b>song name</b> or <b>artist</b> 👇\n\n"
+            "🔍 <b>How to use?</b>\n"
+            "• Send song name or artist 👇\n"
+            "• Or send 🎤 <b>voice/audio</b> — I will recognize it via Shazam!\n\n"
             "👤 <b>Bot owner:</b> Muhammadamin"
         ),
         "searching": "🔎⏳ Searching for «{query}»...",
         "choose": "📋🎶 <b>Results:</b>\n\n{list}\n\n🔢 Select the number of the song 👇",
         "downloading": "📥⏳ Downloading, please wait...",
+        "recognizing": "🎧🔎 Recognizing audio (Shazam)...",
+        "shazam_found": (
+            "✅🎶 <b>Song recognized!</b>\n\n"
+            "🎵 <b>Title:</b> {title}\n"
+            "👤 <b>Artist:</b> {artist}\n\n"
+            "📥 Press button to download 👇"
+        ),
+        "shazam_not_found": "❌😔 Sorry, could not recognize the song.",
         "not_found": "❌😔 Sorry, the song could not be found. Try another name.",
         "error": "⚠️❌ Download error. Try selecting another song.",
-        "timeout": "⏰❌ Timeout, song is downloading too slowly. Try another song.",
+        "timeout": "⏰❌ Timeout, song is downloading too slowly.",
         "busy": "⏳⏸ Another song is downloading right now. Please wait...",
+        "dl_btn": "📥🎵 Download",
         "about": (
             "ℹ️🤖 <b>About the bot</b>\n\n"
             "🎵 This bot searches and downloads music as MP3.\n"
+            "🎤 Recognizes songs from voice via Shazam.\n"
             "⚡ Works via SoundCloud + YouTube fallback.\n\n"
             "👤 <b>Bot owner:</b> Muhammadamin"
         )
@@ -150,7 +200,6 @@ def clean_title(title: str) -> str:
 
 
 def cleanup_downloads():
-    """Eski yuklamalarni tozalash"""
     os.makedirs("downloads", exist_ok=True)
     for f in glob.glob("downloads/*"):
         try:
@@ -161,9 +210,7 @@ def cleanup_downloads():
 
 
 def search_songs(query: str, limit: int = 6):
-    """SoundCloud'dan tez qidiruv, topilmasa YouTube'dan qidiradi"""
     results = []
-
     sc_opts = {
         'quiet': True,
         'no_warnings': True,
@@ -184,7 +231,6 @@ def search_songs(query: str, limit: int = 6):
                 duration = entry.get('duration')
                 if duration and duration > 900:
                     continue
-                # DRM belgilangan bo'lsa o'tkazib yuboramiz
                 if entry.get('is_drm') or entry.get('has_drm'):
                     continue
                 url = entry.get('url') or entry.get('webpage_url')
@@ -200,7 +246,6 @@ def search_songs(query: str, limit: int = 6):
     except Exception as e:
         print(f"⚠️ SoundCloud qidiruv xatosi: {e}")
 
-    # SoundCloud natija bermasa — YouTube'dan qidiramiz
     if not results:
         yt_opts = {
             'quiet': True,
@@ -297,7 +342,7 @@ def download_song(url: str, title: str = "Musiqa"):
         },
     }
 
-    # 1. SoundCloud urinishi (tez muvaffaqiyatsiz bo'lishi uchun qisqa timeout)
+    # 1. SoundCloud urinishi
     if "soundcloud.com" in url:
         sc_opts = dict(base_opts)
         sc_opts.update({
@@ -311,7 +356,7 @@ def download_song(url: str, title: str = "Musiqa"):
             if os.path.exists(mp3_file):
                 return mp3_file, final_title or title
         except Exception as e:
-            print(f"⚠️ SoundCloud xatoligi (DRM yoki boshqa): {e}. YouTube zaxiraga o'tamiz...")
+            print(f"⚠️ SoundCloud xatoligi: {e}. YouTube zaxiraga o'tamiz...")
 
     # 2. YouTube zaxira strategiyalari
     search_query = clean_title(title)
@@ -320,7 +365,6 @@ def download_song(url: str, title: str = "Musiqa"):
     strategies = []
     has_cookies = os.path.exists("cookies.txt") and os.path.getsize("cookies.txt") > 100
 
-    # A: cookies + web_embedded / web_safari / mweb (eng ishonchlisi)
     if has_cookies:
         opts_a = dict(base_opts)
         opts_a['cookiefile'] = "cookies.txt"
@@ -330,8 +374,6 @@ def download_song(url: str, title: str = "Musiqa"):
         }
         strategies.append(opts_a)
 
-    # B: cookies + ios / android / tv_simply
-    if has_cookies:
         opts_b = dict(base_opts)
         opts_b['cookiefile'] = "cookies.txt"
         opts_b['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
@@ -340,7 +382,6 @@ def download_song(url: str, title: str = "Musiqa"):
         }
         strategies.append(opts_b)
 
-    # C: cookiesiz + web_embedded / mweb
     opts_c = dict(base_opts)
     opts_c['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
     opts_c['extractor_args'] = {
@@ -348,7 +389,6 @@ def download_song(url: str, title: str = "Musiqa"):
     }
     strategies.append(opts_c)
 
-    # D: TV / android_vr (cookiesiz)
     opts_d = dict(base_opts)
     opts_d['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
     opts_d['extractor_args'] = {
@@ -442,10 +482,73 @@ async def language_selected(callback: types.CallbackQuery):
     await callback.answer("✅ Til tanlandi!")
 
 
+# 🎤 AUDIO / VOICE ORQALI SHAZAM
+@dp.message(F.audio | F.voice)
+async def audio_handler(message: types.Message):
+    lang_code = user_lang.get(message.from_user.id, "uz_lat")
+    status_msg = await message.answer(TEXTS[lang_code]["recognizing"])
+    file_path = None
+
+    try:
+        media = message.audio or message.voice
+        file = await bot.get_file(media.file_id)
+
+        os.makedirs("downloads", exist_ok=True)
+        ext = ".ogg" if message.voice else (os.path.splitext(media.file_name or "")[1] or ".mp3")
+        file_path = os.path.join("downloads", f"shazam_{file.file_id}{ext}")
+
+        await bot.download_file(file.file_path, file_path)
+
+        shazam = Shazam()
+        out = await asyncio.wait_for(shazam.recognize(file_path), timeout=30)
+
+        track = out.get("track") if out else None
+        if track:
+            song_title = track.get("title", "Noma'lum")
+            artist = track.get("subtitle", "Noma'lum")
+            full_query = f"{artist} - {song_title}"
+
+            shazam_results[message.from_user.id] = {
+                "title": full_query,
+                "song": song_title,
+                "artist": artist
+            }
+
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text=TEXTS[lang_code]["dl_btn"],
+                    callback_data="dl_shazam"
+                )
+            ]])
+
+            await status_msg.edit_text(
+                TEXTS[lang_code]["shazam_found"].format(title=song_title, artist=artist),
+                parse_mode="HTML",
+                reply_markup=kb
+            )
+        else:
+            await status_msg.edit_text(TEXTS[lang_code]["shazam_not_found"])
+
+    except asyncio.TimeoutError:
+        await status_msg.edit_text(TEXTS[lang_code]["timeout"])
+    except Exception as e:
+        print(f"❌ Shazam xatoligi: {e}")
+        await status_msg.edit_text(TEXTS[lang_code]["shazam_not_found"])
+    finally:
+        if file_path and os.path.exists(file_path):
+            try:
+                os.remove(file_path)
+            except OSError:
+                pass
+
+
 @dp.message(F.text)
 async def search_handler(message: types.Message):
     lang_code = user_lang.get(message.from_user.id, "uz_lat")
     query = message.text.strip()
+
+    if query.startswith("/"):
+        return
 
     status_msg = await message.answer(TEXTS[lang_code]["searching"].format(query=query))
 
@@ -488,12 +591,23 @@ async def search_handler(message: types.Message):
 async def download_selected(callback: types.CallbackQuery):
     user_id = callback.from_user.id
     lang_code = user_lang.get(user_id, "uz_lat")
-    idx = int(callback.data.replace("dl_", ""))
 
-    results = search_results.get(user_id)
-    if not results or idx >= len(results):
-        await callback.answer("⚠️ Eski qidiruv. Qaytadan qidiring.", show_alert=True)
-        return
+    # Shazam natijasidan yuklash
+    if callback.data == "dl_shazam":
+        info = shazam_results.get(user_id)
+        if not info:
+            await callback.answer("⚠️ Eski natija. Qaytadan ovoz yuboring.", show_alert=True)
+            return
+        url = ""
+        title = info["title"]
+    else:
+        idx = int(callback.data.replace("dl_", ""))
+        results = search_results.get(user_id)
+        if not results or idx >= len(results):
+            await callback.answer("⚠️ Eski qidiruv. Qaytadan qidiring.", show_alert=True)
+            return
+        url = results[idx]['url']
+        title = results[idx]['title']
 
     if download_sem.locked():
         await callback.answer(TEXTS[lang_code]["busy"], show_alert=True)
@@ -506,16 +620,12 @@ async def download_selected(callback: types.CallbackQuery):
 
     async with download_sem:
         try:
-            url = results[idx]['url']
-            title = results[idx]['title']
-
             file_path, final_title = await asyncio.wait_for(
                 asyncio.to_thread(download_song, url, title),
                 timeout=120
             )
 
             if file_path and os.path.exists(file_path):
-                # Telegram 50MB limitini tekshirish
                 size_mb = os.path.getsize(file_path) / (1024 * 1024)
                 if size_mb > 49:
                     await status_msg.edit_text("⚠️ Fayl hajmi 50MB dan katta, Telegram yuborolmaydi 😔")
@@ -561,6 +671,12 @@ async def start_web_server():
 
 async def main():
     cleanup_downloads()
+    # Telegram conflict xatosini oldini olish
+    try:
+        await bot.delete_webhook(drop_pending_updates=True)
+    except Exception as e:
+        print(f"Webhook tozalash xatosi: {e}")
+
     await start_web_server()
     await set_bot_commands()
     print("🚀🎵 Bot muvaffaqiyatli ishga tushdi!...")
