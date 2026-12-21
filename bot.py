@@ -16,7 +16,7 @@ dp = Dispatcher()
 user_lang = {}
 search_results = {}
 SEARCH_CACHE = {}
-CACHE_TTL = 600  # 10 daqiqa kesh
+CACHE_TTL = 600  # 10 daqiqa
 
 TEXTS = {
     "uz_lat": {
@@ -30,6 +30,8 @@ TEXTS = {
         "choose": "📋🎶 <b>Topilgan natijalar:</b>\n\n{list}\n\n🔢 Kerakli qo‘shiq raqamini tanlang 👇",
         "downloading": "📥⏳ Yuklab olinmoqda, biroz kuting...",
         "not_found": "❌😔 Kechirasiz, qo‘shiqni topib bo‘lmadi. Boshqa nom bilan urinib ko‘ring.",
+        "error": "⚠️❌ Yuklab olishda xatolik yuz berdi. Boshqa qo‘shiqni tanlab ko‘ring.",
+        "timeout": "⏰❌ Vaqt tugadi, qo‘shiq juda sekin yuklanmoqda. Boshqa qo‘shiqni tanlab ko‘ring.",
         "about": (
             "ℹ️🤖 <b>Bot haqida</b>\n\n"
             "🎵 Bu bot musiqalarni topib, MP3 formatda yuklab beradi.\n"
@@ -48,6 +50,8 @@ TEXTS = {
         "choose": "📋🎶 <b>Топилган натижалар:</b>\n\n{list}\n\n🔢 Керакли қўшиқ рақамини танланг 👇",
         "downloading": "📥⏳ Юклаб олинмоқда, бироз кутинг...",
         "not_found": "❌😔 Кечирасиз, қўшиқни топиб бўлмади. Бошқа ном билан уриниб кўринг.",
+        "error": "⚠️❌ Юклаб олишда хатолик юз берди. Бошқа қўшиқни танлаб кўринг.",
+        "timeout": "⏰❌ Вақт тугади, қўшиқ жуда секин юкланмоқда. Бошқа қўшиқни танлаб кўринг.",
         "about": (
             "ℹ️🤖 <b>Бот ҳақида</b>\n\n"
             "🎵 Бу бот мусиқаларни топиб, MP3 форматда юклаб беради.\n"
@@ -66,6 +70,8 @@ TEXTS = {
         "choose": "📋🎶 <b>Результаты:</b>\n\n{list}\n\n🔢 Выберите номер нужной песни 👇",
         "downloading": "📥⏳ Скачивание, подождите...",
         "not_found": "❌😔 Извините, песня не найдена. Попробуйте другое название.",
+        "error": "⚠️❌ Ошибка при скачивании. Попробуйте выбрать другую песню.",
+        "timeout": "⏰❌ Время вышло, песня скачивается слишком медленно. Попробуйте другую.",
         "about": (
             "ℹ️🤖 <b>О боте</b>\n\n"
             "🎵 Этот бот ищет и скачивает музыку в формате MP3.\n"
@@ -84,6 +90,8 @@ TEXTS = {
         "choose": "📋🎶 <b>Results:</b>\n\n{list}\n\n🔢 Select the number of the song 👇",
         "downloading": "📥⏳ Downloading, please wait...",
         "not_found": "❌😔 Sorry, the song could not be found. Try another name.",
+        "error": "⚠️❌ Download error. Try selecting another song.",
+        "timeout": "⏰❌ Timeout, song is downloading too slowly. Try another song.",
         "about": (
             "ℹ️🤖 <b>About the bot</b>\n\n"
             "🎵 This bot searches and downloads music as MP3.\n"
@@ -124,48 +132,83 @@ def fmt_duration(sec):
 
 
 def clean_title(title: str) -> str:
-    """YouTube qidiruvi uchun ortiqcha so'zlarni tozalaydi"""
     t = re.sub(r"[\(\[].*?(free|download|prod|remix|out now|official).*?[\)\]]", "", title, flags=re.I)
     return t.strip()[:100]
 
 
 def search_songs(query: str, limit: int = 6):
-    """SoundCloud'dan tez qidiruv (DRM xatolarisiz)"""
-    ydl_opts = {
+    """SoundCloud'dan tez qidiruv, topilmasa YouTube'dan qidiradi"""
+    results = []
+    sc_opts = {
         'quiet': True,
         'no_warnings': True,
         'noplaylist': True,
         'socket_timeout': 8,
         'nocheckcertificate': True,
-        'extract_flat': True,  # Eng muhimi: tez qaytaradi
+        'extract_flat': True,
     }
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(f"scsearch{limit + 4}:{query}", download=False)
-        entries = info.get('entries', []) if info else []
-        results = []
-        for entry in entries:
-            if not entry:
-                continue
-            duration = entry.get('duration')
-            # 15 daqiqadan uzun treklarni o'tkazib yuboramiz (tezlik va Telegram limiti uchun)
-            if duration and duration > 900:
-                continue
-            url = entry.get('url') or entry.get('webpage_url')
-            if not url:
-                continue
-            results.append({
-                'title': entry.get('title', "Noma'lum"),
-                'url': url,
-                'duration': duration
-            })
-            if len(results) >= limit:
-                break
-        return results
+    try:
+        with yt_dlp.YoutubeDL(sc_opts) as ydl:
+            info = ydl.extract_info(f"scsearch{limit + 4}:{query}", download=False)
+            entries = info.get('entries', []) if info else []
+            for entry in entries:
+                if not entry:
+                    continue
+                duration = entry.get('duration')
+                if duration and duration > 900:
+                    continue
+                url = entry.get('url') or entry.get('webpage_url')
+                if not url:
+                    continue
+                results.append({
+                    'title': entry.get('title', "Noma'lum"),
+                    'url': url,
+                    'duration': duration
+                })
+                if len(results) >= limit:
+                    break
+    except Exception as e:
+        print(f"⚠️ SoundCloud qidiruv xatosi: {e}")
+
+    # Agar SoundCloud'dan natija chiqmasa — YouTube'dan qidiramiz
+    if not results:
+        yt_opts = {
+            'quiet': True,
+            'no_warnings': True,
+            'noplaylist': True,
+            'socket_timeout': 10,
+            'nocheckcertificate': True,
+            'extract_flat': True,
+        }
+        if os.path.exists("cookies.txt"):
+            yt_opts['cookiefile'] = "cookies.txt"
+        try:
+            with yt_dlp.YoutubeDL(yt_opts) as ydl:
+                info = ydl.extract_info(f"ytsearch{limit}:{query} audio", download=False)
+                entries = info.get('entries', []) if info else []
+                for entry in entries:
+                    if not entry:
+                        continue
+                    duration = entry.get('duration')
+                    if duration and duration > 900:
+                        continue
+                    vid = entry.get('id')
+                    url = entry.get('url') or (f"https://www.youtube.com/watch?v={vid}" if vid else None)
+                    if not url:
+                        continue
+                    results.append({
+                        'title': entry.get('title', "Noma'lum"),
+                        'url': url,
+                        'duration': duration
+                    })
+        except Exception as e:
+            print(f"⚠️ YouTube qidiruv xatosi: {e}")
+
+    return results[:limit]
 
 
 def _extract_mp3_path(ydl, info):
-    """yt-dlp dan aniq MP3 fayl yo'lini olish"""
     if info and 'entries' in info and info['entries']:
         info = info['entries'][0]
 
@@ -188,24 +231,30 @@ def _extract_mp3_path(ydl, info):
     return mp3_file, (info.get('title') if info else "Musiqa")
 
 
+def _run_ydl(opts, target):
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(target, download=True)
+        return _extract_mp3_path(ydl, info)
+
+
 def download_song(url: str, title: str = "Musiqa"):
     """
-    1) Avval SoundCloud'dan tez urinadi (qisqa timeout).
-    2) DRM/ xato bo'lsa — YouTube'dan cookies.txt bilan avtomatik topib MP3 qiladi.
+    1) SoundCloud'dan tez urinish
+    2) YouTube zaxira: cookie bilan, keyin cookie'siz turli clientlar bilan
     """
     os.makedirs("downloads", exist_ok=True)
 
-    # 1. SoundCloud urinishi (juda qisqa timeout — qotib qolmasligi uchun)
+    # 1. SoundCloud urinishi
     sc_opts = {
         'quiet': True,
         'no_warnings': True,
         'noplaylist': True,
-        'socket_timeout': 8,
+        'socket_timeout': 10,
         'retries': 0,
         'fragment_retries': 0,
         'nocheckcertificate': True,
         'format': 'bestaudio/best',
-        'outtmpl': 'downloads/%(id)s.%(ext)s',
+        'outtmpl': 'downloads/sc_%(id)s.%(ext)s',
         'postprocessors': [{
             'key': 'FFmpegExtractAudio',
             'preferredcodec': 'mp3',
@@ -213,17 +262,19 @@ def download_song(url: str, title: str = "Musiqa"):
         }],
     }
 
-    try:
-        with yt_dlp.YoutubeDL(sc_opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-            mp3_file, final_title = _extract_mp3_path(ydl, info)
+    if "soundcloud.com" in url:
+        try:
+            mp3_file, final_title = _run_ydl(sc_opts, url)
             if os.path.exists(mp3_file):
                 return mp3_file, final_title or title
-    except Exception as e:
-        print(f"⚠️ SoundCloud xatoligi: {e}. YouTube zaxiraga o'tamiz...")
+        except Exception as e:
+            print(f"⚠️ SoundCloud xatoligi: {e}. YouTube zaxiraga o'tamiz...")
 
-    # 2. YouTube zaxira (cookies.txt bilan)
-    yt_opts = {
+    # 2. YouTube zaxira strategiyalari
+    search_query = clean_title(title)
+    target = f"ytsearch1:{search_query} audio"
+
+    base_yt = {
         'quiet': True,
         'no_warnings': True,
         'noplaylist': True,
@@ -238,19 +289,39 @@ def download_song(url: str, title: str = "Musiqa"):
             'preferredquality': '128',
         }],
     }
-    if os.path.exists("cookies.txt"):
-        yt_opts['cookiefile'] = "cookies.txt"
 
-    search_query = clean_title(title)
-    target = f"ytsearch1:{search_query} audio"
+    strategies = []
 
-    with yt_dlp.YoutubeDL(yt_opts) as ydl:
-        info = ydl.extract_info(target, download=True)
-        mp3_file, final_title = _extract_mp3_path(ydl, info)
-        if os.path.exists(mp3_file):
-            return mp3_file, final_title or title
+    # A: cookie bilan + tv/web_safari
+    if os.path.exists("cookies.txt") and os.path.getsize("cookies.txt") > 100:
+        opts_a = dict(base_yt)
+        opts_a['cookiefile'] = "cookies.txt"
+        opts_a['extractor_args'] = {'youtube': {'player_client': ['tv', 'web_safari', 'mweb']}}
+        strategies.append(opts_a)
 
-    raise RuntimeError("Hech qaysi manbadan yuklab bo'lmadi")
+    # B: cookie'siz + android_vr / ios / tv
+    opts_b = dict(base_yt)
+    opts_b['extractor_args'] = {'youtube': {'player_client': ['android_vr', 'ios', 'tv']}}
+    strategies.append(opts_b)
+
+    # C: oddiy web + nodejs
+    opts_c = dict(base_yt)
+    opts_c['extractor_args'] = {'youtube': {'player_client': ['web_safari', 'mweb']}}
+    strategies.append(opts_c)
+
+    last_err = None
+    for i, opts in enumerate(strategies, 1):
+        try:
+            print(f"🔄 YouTube strategiya {i} urinilmoqda...")
+            mp3_file, final_title = _run_ydl(opts, target)
+            if os.path.exists(mp3_file):
+                return mp3_file, final_title or title
+        except Exception as e:
+            last_err = e
+            print(f"⚠️ Strategiya {i} xatosi: {e}")
+            continue
+
+    raise RuntimeError(f"Hech qaysi manbadan yuklab bo'lmadi: {last_err}")
 
 
 def build_results_keyboard(count: int):
@@ -386,10 +457,9 @@ async def download_selected(callback: types.CallbackQuery):
         url = results[idx]['url']
         title = results[idx]['title']
 
-        # 90 soniya limit — qotib qolmasligi uchun
         file_path, final_title = await asyncio.wait_for(
             asyncio.to_thread(download_song, url, title),
-            timeout=90
+            timeout=75
         )
 
         if file_path and os.path.exists(file_path):
@@ -402,12 +472,12 @@ async def download_selected(callback: types.CallbackQuery):
             )
             await status_msg.delete()
         else:
-            await status_msg.edit_text(TEXTS[lang_code]["not_found"])
+            await status_msg.edit_text(TEXTS[lang_code]["error"])
 
     except asyncio.TimeoutError:
-        await status_msg.edit_text("⏰❌ Vaqt tugadi, qo‘shiq juda sekin yuklanmoqda. Boshqa qo‘shiqni tanlab ko‘ring.")
+        await status_msg.edit_text(TEXTS[lang_code]["timeout"])
     except Exception as e:
-        await status_msg.edit_text(TEXTS[lang_code]["not_found"])
+        await status_msg.edit_text(TEXTS[lang_code]["error"])
         print(f"❌ Yuklab olish xatoligi: {e}")
     finally:
         if file_path and os.path.exists(file_path):
