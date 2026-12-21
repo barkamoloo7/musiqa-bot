@@ -27,7 +27,7 @@ TEXTS = {
         "choose": "Natijalar:\n\n{list}\nKerakli qo‘shiq raqamini tanlang:",
         "downloading": "⏳ Yuklab olinmoqda...",
         "not_found": "❌ Kechirasiz, qo‘shiqni topib bo‘lmadi. Boshqa nom bilan urinib ko‘ring.",
-        "about": "ℹ️ <b>Bot haqida</b>\n\nBu bot YouTube'dan musiqalarni topib, MP3 formatda yuklab beradi.\n👤 <b>Bot egasi:</b> Muhammadamin"
+        "about": "ℹ️ <b>Bot haqida</b>\n\nBu bot musiqalarni topib, MP3 formatda yuklab beradi.\n👤 <b>Bot egasi:</b> Muhammadamin"
     },
     "uz_cyr": {
         "welcome": (
@@ -40,7 +40,7 @@ TEXTS = {
         "choose": "Натижалар:\n\n{list}\nКеракли қўшиқ рақамини танланг:",
         "downloading": "⏳ Юклаб олинмоқда...",
         "not_found": "❌ Кечирасиз, қўшиқни топиб бўлмади. Бошқа ном билан уриниб кўринг.",
-        "about": "ℹ️ <b>Бот ҳақида</b>\n\nБу бот YouTube'дан мусиқаларни топиб, MP3 форматда юклаб беради.\n👤 <b>Бот эгаси:</b> Муҳаммадамин"
+        "about": "ℹ️ <b>Бот ҳақида</b>\n\nБу бот мусиқаларни топиб, MP3 форматда юклаб беради.\n👤 <b>Бот эгаси:</b> Муҳаммадамин"
     },
     "ru": {
         "welcome": (
@@ -53,7 +53,7 @@ TEXTS = {
         "choose": "Результаты:\n\n{list}\nВыберите номер нужной песни:",
         "downloading": "⏳ Скачивание...",
         "not_found": "❌ Извините, песня не найдена. Попробуйте другое название.",
-        "about": "ℹ️ <b>О боте</b>\n\nЭтот бот ищет и скачивает музыку с YouTube в формате MP3.\n👤 <b>Владелец бота:</b> Muhammadamin"
+        "about": "ℹ️ <b>О боте</b>\n\nЭтот бот ищет и скачивает музыку в формате MP3.\n👤 <b>Владелец бота:</b> Muhammadamin"
     },
     "en": {
         "welcome": (
@@ -66,7 +66,7 @@ TEXTS = {
         "choose": "Results:\n\n{list}\nSelect the number of the song:",
         "downloading": "⏳ Downloading...",
         "not_found": "❌ Sorry, the song could not be found. Try another name.",
-        "about": "ℹ️ <b>About the bot</b>\n\nThis bot searches and downloads music from YouTube as MP3.\n👤 <b>Bot owner:</b> Muhammadamin"
+        "about": "ℹ️ <b>About the bot</b>\n\nThis bot searches and downloads music as MP3.\n👤 <b>Bot owner:</b> Muhammadamin"
     }
 }
 
@@ -92,38 +92,29 @@ def get_banner_path():
 
 
 def get_base_ydl_opts():
-    opts = {
+    return {
         'quiet': True,
         'no_warnings': True,
         'noplaylist': True,
         'socket_timeout': 20,
         'nocheckcertificate': True,
-        'extractor_args': {
-            'youtube': {
-                'player_client': ['ios', 'tv_embedded', 'mweb']
-            }
-        }
     }
-    # Agar loyiha papkasida cookies.txt mavjud bo'lsa, avtomatik ishlatadi
-    if os.path.exists("cookies.txt"):
-        opts['cookiefile'] = "cookies.txt"
-    return opts
 
 
 def search_songs(query: str, limit: int = 10):
-    """YouTube'dan 10 ta qo'shiq ro'yxatini oladi"""
+    """SoundCloud'dan 10 ta qo'shiq ro'yxatini oladi"""
     ydl_opts = get_base_ydl_opts()
     ydl_opts['extract_flat'] = 'in_playlist'
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
+        info = ydl.extract_info(f"scsearch{limit}:{query}", download=False)
         entries = info.get('entries', []) if info else []
         results = []
         for entry in entries:
             if entry and (entry.get('url') or entry.get('id')):
                 results.append({
-                    'title': entry.get('title', 'Noma\'lum'),
-                    'url': entry.get('url') or f"https://www.youtube.com/watch?v={entry.get('id')}",
+                    'title': entry.get('title', "Noma'lum"),
+                    'url': entry.get('url'),
                     'duration': entry.get('duration')
                 })
         return results
