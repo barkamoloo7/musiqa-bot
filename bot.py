@@ -20,45 +20,53 @@ TEXTS = {
         "welcome": (
             "Assalomu alaykum!\n\n"
             "Men siz izlagan musiqangizni topishga yordam beraman 🎵\n\n"
-            "Qo‘shiq topish uchun menga <b>qo‘shiq nomi</b> yoki <b>ijrochi ismini</b> yozib yuboring."
+            "Qo‘shiq topish uchun menga <b>qo‘shiq nomi</b> yoki <b>ijrochi ismini</b> yozib yuboring.\n\n"
+            "👤 <b>Bot egasi:</b> Muhammadamin"
         ),
         "searching": "🔎 «{query}» qidirilmoqda...",
         "choose": "Natijalar:\n\n{list}\nKerakli qo‘shiq raqamini tanlang:",
         "downloading": "⏳ Yuklab olinmoqda...",
-        "not_found": "❌ Kechirasiz, qo‘shiqni topib bo‘lmadi. Boshqa nom bilan urinib ko‘ring."
+        "not_found": "❌ Kechirasiz, qo‘shiqni topib bo‘lmadi. Boshqa nom bilan urinib ko‘ring.",
+        "about": "ℹ️ <b>Bot haqida</b>\n\nBu bot YouTube'dan musiqalarni topib, MP3 formatda yuklab beradi.\n👤 <b>Bot egasi:</b> Muhammadamin"
     },
     "uz_cyr": {
         "welcome": (
             "Ассалому алайкум!\n\n"
             "Мен сиз излаган мусиқангизни топишга ёрдам бераман 🎵\n\n"
-            "Қўшиқ топиш учун менга <b>қўшиқ номи</b> ёки <b>ижрочи исмини</b> ёзиб юборинг."
+            "Қўшиқ топиш учун менга <b>қўшиқ номи</b> ёки <b>ижрочи исмини</b> ёзиб юборинг.\n\n"
+            "👤 <b>Бот эгаси:</b> Муҳаммадамин"
         ),
         "searching": "🔎 «{query}» қидирилмоқда...",
         "choose": "Натижалар:\n\n{list}\nКеракли қўшиқ рақамини танланг:",
         "downloading": "⏳ Юклаб олинмоқда...",
-        "not_found": "❌ Кечирасиз, қўшиқни топиб бўлмади. Бошқа ном билан уриниб кўринг."
+        "not_found": "❌ Кечирасиз, қўшиқни топиб бўлмади. Бошқа ном билан уриниб кўринг.",
+        "about": "ℹ️ <b>Бот ҳақида</b>\n\nБу бот YouTube'дан мусиқаларни топиб, MP3 форматда юклаб беради.\n👤 <b>Бот эгаси:</b> Муҳаммадамин"
     },
     "ru": {
         "welcome": (
             "Здравствуйте!\n\n"
             "Я помогу вам найти нужную музыку 🎵\n\n"
-            "Чтобы найти песню, отправьте мне <b>название песни</b> или <b>имя исполнителя</b>."
+            "Чтобы найти песню, отправьте мне <b>название песни</b> или <b>имя исполнителя</b>.\n\n"
+            "👤 <b>Владелец бота:</b> Muhammadamin"
         ),
         "searching": "🔎 Поиск «{query}»...",
         "choose": "Результаты:\n\n{list}\nВыберите номер нужной песни:",
         "downloading": "⏳ Скачивание...",
-        "not_found": "❌ Извините, песня не найдена. Попробуйте другое название."
+        "not_found": "❌ Извините, песня не найдена. Попробуйте другое название.",
+        "about": "ℹ️ <b>О боте</b>\n\nЭтот бот ищет и скачивает музыку с YouTube в формате MP3.\n👤 <b>Владелец бота:</b> Muhammadamin"
     },
     "en": {
         "welcome": (
             "Hello!\n\n"
             "I will help you find the music you are looking for 🎵\n\n"
-            "To find a song, send me the <b>song name</b> or <b>artist</b>."
+            "To find a song, send me the <b>song name</b> or <b>artist</b>.\n\n"
+            "👤 <b>Bot owner:</b> Muhammadamin"
         ),
         "searching": "🔎 Searching for «{query}»...",
         "choose": "Results:\n\n{list}\nSelect the number of the song:",
         "downloading": "⏳ Downloading...",
-        "not_found": "❌ Sorry, the song could not be found. Try another name."
+        "not_found": "❌ Sorry, the song could not be found. Try another name.",
+        "about": "ℹ️ <b>About the bot</b>\n\nThis bot searches and downloads music from YouTube as MP3.\n👤 <b>Bot owner:</b> Muhammadamin"
     }
 }
 
@@ -83,16 +91,30 @@ def get_banner_path():
     return None
 
 
-def search_songs(query: str, limit: int = 10):
-    """YouTube'dan 10 ta qo'shiq ro'yxatini oladi"""
-    ydl_opts = {
-        'extract_flat': 'in_playlist',
+def get_base_ydl_opts():
+    opts = {
         'quiet': True,
         'no_warnings': True,
         'noplaylist': True,
-        'socket_timeout': 15,
+        'socket_timeout': 20,
         'nocheckcertificate': True,
+        'extractor_args': {
+            'youtube': {
+                'player_client': ['ios', 'tv_embedded', 'mweb']
+            }
+        }
     }
+    # Agar loyiha papkasida cookies.txt mavjud bo'lsa, avtomatik ishlatadi
+    if os.path.exists("cookies.txt"):
+        opts['cookiefile'] = "cookies.txt"
+    return opts
+
+
+def search_songs(query: str, limit: int = 10):
+    """YouTube'dan 10 ta qo'shiq ro'yxatini oladi"""
+    ydl_opts = get_base_ydl_opts()
+    ydl_opts['extract_flat'] = 'in_playlist'
+
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
         entries = info.get('entries', []) if info else []
@@ -110,21 +132,17 @@ def search_songs(query: str, limit: int = 10):
 def download_by_url(url: str):
     """Tanlangan havola bo'yicha MP3 yuklab oladi"""
     os.makedirs("downloads", exist_ok=True)
-    ydl_opts = {
-        'format': 'bestaudio[ext=m4a]/bestaudio/best',
+    ydl_opts = get_base_ydl_opts()
+    ydl_opts.update({
+        'format': 'bestaudio/best',
         'outtmpl': 'downloads/%(id)s.%(ext)s',
-        'noplaylist': True,
-        'quiet': True,
-        'no_warnings': True,
-        'socket_timeout': 20,
         'retries': 3,
-        'nocheckcertificate': True,
         'postprocessors': [{
             'key': 'FFmpegExtractAudio',
             'preferredcodec': 'mp3',
             'preferredquality': '128',
         }],
-    }
+    })
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
         filename = ydl.prepare_filename(info)
@@ -145,6 +163,7 @@ async def set_bot_commands():
     commands = [
         BotCommand(command="start", description="Botni ishga tushirish / Restart"),
         BotCommand(command="lang", description="Tilni o'zgartirish / Change language"),
+        BotCommand(command="about", description="Bot egasi / About"),
     ]
     await bot.set_my_commands(commands)
 
@@ -169,6 +188,12 @@ async def start_handler(message: types.Message):
             parse_mode="HTML",
             reply_markup=get_lang_keyboard()
         )
+
+
+@dp.message(F.text == "/about")
+async def about_handler(message: types.Message):
+    lang_code = user_lang.get(message.from_user.id, "uz_lat")
+    await message.answer(TEXTS[lang_code]["about"], parse_mode="HTML")
 
 
 @dp.callback_query(F.data.startswith("lang_"))
@@ -241,7 +266,11 @@ async def download_selected(callback: types.CallbackQuery):
 
         if file_path and os.path.exists(file_path):
             audio = FSInputFile(file_path)
-            await callback.message.answer_audio(audio=audio, title=title)
+            await callback.message.answer_audio(
+                audio=audio,
+                title=title,
+                caption="🎵 @uz_musiqa_qidir1_bot | Egasi: Muhammadamin"
+            )
             await status_msg.delete()
         else:
             await status_msg.edit_text(TEXTS[lang_code]["not_found"])
@@ -258,7 +287,7 @@ async def download_selected(callback: types.CallbackQuery):
 
 # Render.com Web Service uchun port ochuvchi kichik server
 async def handle(request):
-    return web.Response(text="Bot ishlayapti!")
+    return web.Response(text="Bot ishlayapti! Egasi: Muhammadamin")
 
 
 async def start_web_server():
