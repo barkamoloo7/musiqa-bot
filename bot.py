@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 import time
 from aiohttp import web
 from aiogram import Bot, Dispatcher, types, F
@@ -15,62 +16,84 @@ dp = Dispatcher()
 user_lang = {}
 search_results = {}
 SEARCH_CACHE = {}
-CACHE_TTL = 300  # 5 daqiqa
+CACHE_TTL = 600  # 10 daqiqa kesh
 
 TEXTS = {
     "uz_lat": {
         "welcome": (
-            "Assalomu alaykum!\n\n"
-            "Men siz izlagan musiqangizni topishga yordam beraman 🎵\n\n"
-            "Qo‘shiq topish uchun menga <b>qo‘shiq nomi</b> yoki <b>ijrochi ismini</b> yozib yuboring.\n\n"
+            "🎧✨ <b>Assalomu alaykum!</b> ✨🎧\n\n"
+            "🎵 Men siz izlagan musiqangizni topib, MP3 qilib beraman!\n\n"
+            "🔍 Qo‘shiq topish uchun menga <b>qo‘shiq nomi</b> yoki <b>ijrochi ismini</b> yozib yuboring 👇\n\n"
             "👤 <b>Bot egasi:</b> Muhammadamin"
         ),
-        "searching": "🔎 «{query}» qidirilmoqda...",
-        "choose": "Natijalar:\n\n{list}\nKerakli qo‘shiq raqamini tanlang:",
-        "downloading": "⏳ Yuklab olinmoqda...",
-        "not_found": "❌ Kechirasiz, qo‘shiqni topib bo‘lmadi. Boshqa nom bilan urinib ko‘ring.",
-        "about": "ℹ️ <b>Bot haqida</b>\n\nBu bot musiqalarni topib, MP3 formatda yuklab beradi.\n👤 <b>Bot egasi:</b> Muhammadamin"
+        "searching": "🔎⏳ «{query}» qidirilmoqda...",
+        "choose": "📋🎶 <b>Topilgan natijalar:</b>\n\n{list}\n\n🔢 Kerakli qo‘shiq raqamini tanlang 👇",
+        "downloading": "📥⏳ Yuklab olinmoqda, biroz kuting...",
+        "not_found": "❌😔 Kechirasiz, qo‘shiqni topib bo‘lmadi. Boshqa nom bilan urinib ko‘ring.",
+        "about": (
+            "ℹ️🤖 <b>Bot haqida</b>\n\n"
+            "🎵 Bu bot musiqalarni topib, MP3 formatda yuklab beradi.\n"
+            "⚡ SoundCloud + YouTube zaxira tizimi bilan ishlaydi.\n\n"
+            "👤 <b>Bot egasi:</b> Muhammadamin"
+        )
     },
     "uz_cyr": {
         "welcome": (
-            "Ассалому алайкум!\n\n"
-            "Мен сиз излаган мусиқангизни топишга ёрдам бераман 🎵\n\n"
-            "Қўшиқ топиш учун менга <b>қўшиқ номи</b> ёки <b>ижрочи исмини</b> ёзиб юборинг.\n\n"
+            "🎧✨ <b>Ассалому алайкум!</b> ✨🎧\n\n"
+            "🎵 Мен сиз излаган мусиқангизни топиб, MP3 қилиб бераман!\n\n"
+            "🔍 Қўшиқ топиш учун менга <b>қўшиқ номи</b> ёки <b>ижрочи исмини</b> ёзиб юборинг 👇\n\n"
             "👤 <b>Бот эгаси:</b> Муҳаммадамин"
         ),
-        "searching": "🔎 «{query}» қидирилмоқда...",
-        "choose": "Натижалар:\n\n{list}\nКеракли қўшиқ рақамини танланг:",
-        "downloading": "⏳ Юклаб олинмоқда...",
-        "not_found": "❌ Кечирасиз, қўшиқни топиб бўлмади. Бошқа ном билан уриниб кўринг.",
-        "about": "ℹ️ <b>Бот ҳақида</b>\n\nБу бот мусиқаларни топиб, MP3 форматда юклаб беради.\n👤 <b>Бот эгаси:</b> Муҳаммадамин"
+        "searching": "🔎⏳ «{query}» қидирилмоқда...",
+        "choose": "📋🎶 <b>Топилган натижалар:</b>\n\n{list}\n\n🔢 Керакли қўшиқ рақамини танланг 👇",
+        "downloading": "📥⏳ Юклаб олинмоқда, бироз кутинг...",
+        "not_found": "❌😔 Кечирасиз, қўшиқни топиб бўлмади. Бошқа ном билан уриниб кўринг.",
+        "about": (
+            "ℹ️🤖 <b>Бот ҳақида</b>\n\n"
+            "🎵 Бу бот мусиқаларни топиб, MP3 форматда юклаб беради.\n"
+            "⚡ SoundCloud + YouTube захира тизими билан ишлайди.\n\n"
+            "👤 <b>Бот эгаси:</b> Муҳаммадамин"
+        )
     },
     "ru": {
         "welcome": (
-            "Здравствуйте!\n\n"
-            "Я помогу вам найти нужную музыку 🎵\n\n"
-            "Чтобы найти песню, отправьте мне <b>название песни</b> или <b>имя исполнителя</b>.\n\n"
+            "🎧✨ <b>Здравствуйте!</b> ✨🎧\n\n"
+            "🎵 Я помогу найти нужную музыку и скачать в MP3!\n\n"
+            "🔍 Отправьте мне <b>название песни</b> или <b>имя исполнителя</b> 👇\n\n"
             "👤 <b>Владелец бота:</b> Muhammadamin"
         ),
-        "searching": "🔎 Поиск «{query}»...",
-        "choose": "Результаты:\n\n{list}\nВыберите номер нужной песни:",
-        "downloading": "⏳ Скачивание...",
-        "not_found": "❌ Извините, песня не найдена. Попробуйте другое название.",
-        "about": "ℹ️ <b>О боте</b>\n\nЭтот бот ищет и скачивает музыку в формате MP3.\n👤 <b>Владелец бота:</b> Muhammadamin"
+        "searching": "🔎⏳ Поиск «{query}»...",
+        "choose": "📋🎶 <b>Результаты:</b>\n\n{list}\n\n🔢 Выберите номер нужной песни 👇",
+        "downloading": "📥⏳ Скачивание, подождите...",
+        "not_found": "❌😔 Извините, песня не найдена. Попробуйте другое название.",
+        "about": (
+            "ℹ️🤖 <b>О боте</b>\n\n"
+            "🎵 Этот бот ищет и скачивает музыку в формате MP3.\n"
+            "⚡ Работает через SoundCloud + резерв YouTube.\n\n"
+            "👤 <b>Владелец бота:</b> Muhammadamin"
+        )
     },
     "en": {
         "welcome": (
-            "Hello!\n\n"
-            "I will help you find the music you are looking for 🎵\n\n"
-            "To find a song, send me the <b>song name</b> or <b>artist</b>.\n\n"
+            "🎧✨ <b>Hello!</b> ✨🎧\n\n"
+            "🎵 I will help you find and download music as MP3!\n\n"
+            "🔍 Send me the <b>song name</b> or <b>artist</b> 👇\n\n"
             "👤 <b>Bot owner:</b> Muhammadamin"
         ),
-        "searching": "🔎 Searching for «{query}»...",
-        "choose": "Results:\n\n{list}\nSelect the number of the song:",
-        "downloading": "⏳ Downloading...",
-        "not_found": "❌ Sorry, the song could not be found. Try another name.",
-        "about": "ℹ️ <b>About the bot</b>\n\nThis bot searches and downloads music as MP3.\n👤 <b>Bot owner:</b> Muhammadamin"
+        "searching": "🔎⏳ Searching for «{query}»...",
+        "choose": "📋🎶 <b>Results:</b>\n\n{list}\n\n🔢 Select the number of the song 👇",
+        "downloading": "📥⏳ Downloading, please wait...",
+        "not_found": "❌😔 Sorry, the song could not be found. Try another name.",
+        "about": (
+            "ℹ️🤖 <b>About the bot</b>\n\n"
+            "🎵 This bot searches and downloads music as MP3.\n"
+            "⚡ Works via SoundCloud + YouTube fallback.\n\n"
+            "👤 <b>Bot owner:</b> Muhammadamin"
+        )
     }
 }
+
+NUMBER_EMOJIS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣"]
 
 
 def get_lang_keyboard():
@@ -81,7 +104,7 @@ def get_lang_keyboard():
         ],
         [
             InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang_ru"),
-            InlineKeyboardButton(text="🇺🇸 English", callback_data="lang_en"),
+            InlineKeyboardButton(text="🇬🇧 English", callback_data="lang_en"),
         ]
     ])
 
@@ -93,72 +116,149 @@ def get_banner_path():
     return None
 
 
-def search_songs(query: str, limit: int = 5):
+def fmt_duration(sec):
+    if not sec:
+        return ""
+    sec = int(sec)
+    return f" ⏱ {sec // 60}:{sec % 60:02d}"
+
+
+def clean_title(title: str) -> str:
+    """YouTube qidiruvi uchun ortiqcha so'zlarni tozalaydi"""
+    t = re.sub(r"[\(\[].*?(free|download|prod|remix|out now|official).*?[\)\]]", "", title, flags=re.I)
+    return t.strip()[:100]
+
+
+def search_songs(query: str, limit: int = 6):
     """SoundCloud'dan tez qidiruv (DRM xatolarisiz)"""
     ydl_opts = {
         'quiet': True,
         'no_warnings': True,
         'noplaylist': True,
-        'socket_timeout': 10,
+        'socket_timeout': 8,
         'nocheckcertificate': True,
-        'extract_flat': True,  # Eng muhimi: natijalarni ichiga kirmaydi, tez qaytaradi
+        'extract_flat': True,  # Eng muhimi: tez qaytaradi
     }
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(f"scsearch{limit}:{query}", download=False)
+        info = ydl.extract_info(f"scsearch{limit + 4}:{query}", download=False)
         entries = info.get('entries', []) if info else []
         results = []
         for entry in entries:
             if not entry:
                 continue
+            duration = entry.get('duration')
+            # 15 daqiqadan uzun treklarni o'tkazib yuboramiz (tezlik va Telegram limiti uchun)
+            if duration and duration > 900:
+                continue
             url = entry.get('url') or entry.get('webpage_url')
-            if url:
-                results.append({
-                    'title': entry.get('title', "Noma'lum"),
-                    'url': url,
-                    'duration': entry.get('duration')
-                })
+            if not url:
+                continue
+            results.append({
+                'title': entry.get('title', "Noma'lum"),
+                'url': url,
+                'duration': duration
+            })
+            if len(results) >= limit:
+                break
         return results
 
 
-def download_by_url(url: str, title: str = "Musiqa"):
-    """SoundCloud'dan yuklaydi. Agar DRM bo'lsa, YouTube'dan avtomatik topib beradi."""
+def _extract_mp3_path(ydl, info):
+    """yt-dlp dan aniq MP3 fayl yo'lini olish"""
+    if info and 'entries' in info and info['entries']:
+        info = info['entries'][0]
+
+    filepath = None
+    if info:
+        req = info.get('requested_downloads')
+        if req and isinstance(req, list) and req[0].get('filepath'):
+            filepath = req[0]['filepath']
+        elif info.get('filepath'):
+            filepath = info['filepath']
+        elif info.get('_filename'):
+            filepath = info['_filename']
+
+    if not filepath:
+        filepath = ydl.prepare_filename(info)
+
+    mp3_file = os.path.splitext(filepath)[0] + ".mp3"
+    if not os.path.exists(mp3_file) and os.path.exists(filepath):
+        mp3_file = filepath
+    return mp3_file, (info.get('title') if info else "Musiqa")
+
+
+def download_song(url: str, title: str = "Musiqa"):
+    """
+    1) Avval SoundCloud'dan tez urinadi (qisqa timeout).
+    2) DRM/ xato bo'lsa — YouTube'dan cookies.txt bilan avtomatik topib MP3 qiladi.
+    """
     os.makedirs("downloads", exist_ok=True)
 
-    def _download(target, fallback_title=None):
-        ydl_opts = {
-            'quiet': True,
-            'no_warnings': True,
-            'noplaylist': True,
-            'socket_timeout': 15,
-            'nocheckcertificate': True,
-            'format': 'bestaudio/best',
-            'outtmpl': 'downloads/%(id)s.%(ext)s',
-            'retries': 2,
-            'postprocessors': [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': 'mp3',
-                'preferredquality': '128',
-            }],
-        }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(target, download=True)
-            filename = ydl.prepare_filename(info)
-            mp3_file = os.path.splitext(filename)[0] + ".mp3"
-            return mp3_file, info.get('title') or fallback_title or "Musiqa"
+    # 1. SoundCloud urinishi (juda qisqa timeout — qotib qolmasligi uchun)
+    sc_opts = {
+        'quiet': True,
+        'no_warnings': True,
+        'noplaylist': True,
+        'socket_timeout': 8,
+        'retries': 0,
+        'fragment_retries': 0,
+        'nocheckcertificate': True,
+        'format': 'bestaudio/best',
+        'outtmpl': 'downloads/%(id)s.%(ext)s',
+        'postprocessors': [{
+            'key': 'FFmpegExtractAudio',
+            'preferredcodec': 'mp3',
+            'preferredquality': '128',
+        }],
+    }
 
     try:
-        # 1. Avval SoundCloud'dan urinamiz
-        return _download(url, title)
+        with yt_dlp.YoutubeDL(sc_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            mp3_file, final_title = _extract_mp3_path(ydl, info)
+            if os.path.exists(mp3_file):
+                return mp3_file, final_title or title
     except Exception as e:
-        print(f"SoundCloud xatoligi: {e}. YouTube'dan urinib ko'ramiz...")
-        # 2. DRM yoki boshqa xato bo'lsa — YouTube'dan qidiramiz
-        return _download(f"ytsearch1:{title} audio", title)
+        print(f"⚠️ SoundCloud xatoligi: {e}. YouTube zaxiraga o'tamiz...")
+
+    # 2. YouTube zaxira (cookies.txt bilan)
+    yt_opts = {
+        'quiet': True,
+        'no_warnings': True,
+        'noplaylist': True,
+        'socket_timeout': 12,
+        'retries': 1,
+        'nocheckcertificate': True,
+        'format': 'bestaudio/best',
+        'outtmpl': 'downloads/yt_%(id)s.%(ext)s',
+        'postprocessors': [{
+            'key': 'FFmpegExtractAudio',
+            'preferredcodec': 'mp3',
+            'preferredquality': '128',
+        }],
+    }
+    if os.path.exists("cookies.txt"):
+        yt_opts['cookiefile'] = "cookies.txt"
+
+    search_query = clean_title(title)
+    target = f"ytsearch1:{search_query} audio"
+
+    with yt_dlp.YoutubeDL(yt_opts) as ydl:
+        info = ydl.extract_info(target, download=True)
+        mp3_file, final_title = _extract_mp3_path(ydl, info)
+        if os.path.exists(mp3_file):
+            return mp3_file, final_title or title
+
+    raise RuntimeError("Hech qaysi manbadan yuklab bo'lmadi")
 
 
 def build_results_keyboard(count: int):
     buttons = [
-        InlineKeyboardButton(text=str(i + 1), callback_data=f"dl_{i}")
+        InlineKeyboardButton(
+            text=NUMBER_EMOJIS[i] if i < len(NUMBER_EMOJIS) else str(i + 1),
+            callback_data=f"dl_{i}"
+        )
         for i in range(count)
     ]
     rows = [buttons[i:i + 5] for i in range(0, len(buttons), 5)]
@@ -167,9 +267,9 @@ def build_results_keyboard(count: int):
 
 async def set_bot_commands():
     commands = [
-        BotCommand(command="start", description="Botni ishga tushirish / Restart"),
-        BotCommand(command="lang", description="Tilni o'zgartirish / Change language"),
-        BotCommand(command="about", description="Bot egasi / About"),
+        BotCommand(command="start", description="🚀 Botni ishga tushirish"),
+        BotCommand(command="lang", description="🌐 Tilni o'zgartirish"),
+        BotCommand(command="about", description="ℹ️ Bot haqida"),
     ]
     await bot.set_my_commands(commands)
 
@@ -208,7 +308,11 @@ async def language_selected(callback: types.CallbackQuery):
     welcome_text = TEXTS[lang_code]["welcome"]
     photo_path = get_banner_path()
 
-    await callback.message.delete()
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+
     if photo_path:
         await callback.message.answer_photo(
             photo=FSInputFile(photo_path),
@@ -217,7 +321,7 @@ async def language_selected(callback: types.CallbackQuery):
         )
     else:
         await callback.message.answer(welcome_text, parse_mode="HTML")
-    await callback.answer()
+    await callback.answer("✅ Til tanlandi!")
 
 
 @dp.message(F.text)
@@ -235,7 +339,7 @@ async def search_handler(message: types.Message):
         if cached and (now - cached["ts"] < CACHE_TTL):
             results = cached["results"]
         else:
-            results = await asyncio.to_thread(search_songs, query, 5)
+            results = await asyncio.to_thread(search_songs, query, 6)
             SEARCH_CACHE[cache_key] = {"results": results, "ts": now}
 
         if not results:
@@ -246,16 +350,20 @@ async def search_handler(message: types.Message):
 
         list_text = ""
         for idx, item in enumerate(results, 1):
+            emoji = NUMBER_EMOJIS[idx - 1] if idx - 1 < len(NUMBER_EMOJIS) else f"{idx}."
             title = item['title'][:60]
-            list_text += f"{idx}. {title}\n"
+            dur = fmt_duration(item.get('duration'))
+            list_text += f"{emoji} {title}{dur}\n"
 
         await status_msg.edit_text(
             TEXTS[lang_code]["choose"].format(list=list_text),
+            parse_mode="HTML",
             reply_markup=build_results_keyboard(len(results))
         )
+
     except Exception as e:
         await status_msg.edit_text(TEXTS[lang_code]["not_found"])
-        print(f"Qidiruv xatoligi: {e}")
+        print(f"❌ Qidiruv xatoligi: {e}")
 
 
 @dp.callback_query(F.data.startswith("dl_"))
@@ -266,31 +374,41 @@ async def download_selected(callback: types.CallbackQuery):
 
     results = search_results.get(user_id)
     if not results or idx >= len(results):
-        await callback.answer("Eski qidiruv. Qaytadan qidiring.", show_alert=True)
+        await callback.answer("⚠️ Eski qidiruv. Qaytadan qidiring.", show_alert=True)
         return
 
-    await callback.answer()
+    await callback.answer("⏳ Yuklab olinmoqda...")
+
     status_msg = await callback.message.answer(TEXTS[lang_code]["downloading"])
     file_path = None
 
     try:
         url = results[idx]['url']
         title = results[idx]['title']
-        file_path, title = await asyncio.to_thread(download_by_url, url, title)
+
+        # 90 soniya limit — qotib qolmasligi uchun
+        file_path, final_title = await asyncio.wait_for(
+            asyncio.to_thread(download_song, url, title),
+            timeout=90
+        )
 
         if file_path and os.path.exists(file_path):
             audio = FSInputFile(file_path)
             await callback.message.answer_audio(
                 audio=audio,
-                title=title,
-                caption="🎵 @uz_musiqa_qidir1_bot | Egasi: Muhammadamin"
+                title=(final_title or title)[:60],
+                performer="🎵 Musiqa Bot",
+                caption="🎵 @uz_musiqa_qidir1_bot\n👤 Egasi: Muhammadamin ✨"
             )
             await status_msg.delete()
         else:
             await status_msg.edit_text(TEXTS[lang_code]["not_found"])
+
+    except asyncio.TimeoutError:
+        await status_msg.edit_text("⏰❌ Vaqt tugadi, qo‘shiq juda sekin yuklanmoqda. Boshqa qo‘shiqni tanlab ko‘ring.")
     except Exception as e:
         await status_msg.edit_text(TEXTS[lang_code]["not_found"])
-        print(f"Yuklab olish xatoligi: {e}")
+        print(f"❌ Yuklab olish xatoligi: {e}")
     finally:
         if file_path and os.path.exists(file_path):
             try:
@@ -300,7 +418,7 @@ async def download_selected(callback: types.CallbackQuery):
 
 
 async def handle(request):
-    return web.Response(text="Bot ishlayapti! Egasi: Muhammadamin")
+    return web.Response(text="🎵 Bot ishlayapti! Egasi: Muhammadamin ✅")
 
 
 async def start_web_server():
@@ -316,8 +434,8 @@ async def start_web_server():
 async def main():
     await start_web_server()
     await set_bot_commands()
-    print("Bot muvaffaqiyatli ishga tushdi!...")
-    await dp.start_polling(bot)
+    print("🚀🎵 Bot muvaffaqiyatli ishga tushdi!...")
+    await dp.start_polling(bot, polling_timeout=10)
 
 
 if __name__ == "__main__":
