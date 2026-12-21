@@ -1,7 +1,6 @@
 FROM python:3.11-slim
 
-# FFmpeg va Node.js ni o'rnatamiz
-RUN apt-get update && apt-get install -y ffmpeg nodejs npm
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg nodejs npm && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
