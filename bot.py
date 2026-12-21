@@ -84,7 +84,7 @@ def get_banner_path():
 
 
 def search_songs(query: str, limit: int = 10):
-    """YouTube'dan tezroq 10 ta qo'shiq ro'yxatini oladi"""
+    """YouTube'dan 10 ta qo'shiq ro'yxatini oladi"""
     ydl_opts = {
         'extract_flat': 'in_playlist',
         'quiet': True,
@@ -92,11 +92,6 @@ def search_songs(query: str, limit: int = 10):
         'noplaylist': True,
         'socket_timeout': 15,
         'nocheckcertificate': True,
-        'extractor_args': {
-            'youtube': {
-                'player_client': ['android', 'web']
-            }
-        }
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
@@ -113,7 +108,7 @@ def search_songs(query: str, limit: int = 10):
 
 
 def download_by_url(url: str):
-    """Tanlangan havola bo'yicha MP3 yuklab oladi (optimallashtirilgan)"""
+    """Tanlangan havola bo'yicha MP3 yuklab oladi"""
     os.makedirs("downloads", exist_ok=True)
     ydl_opts = {
         'format': 'bestaudio[ext=m4a]/bestaudio/best',
@@ -124,11 +119,6 @@ def download_by_url(url: str):
         'socket_timeout': 20,
         'retries': 3,
         'nocheckcertificate': True,
-        'extractor_args': {
-            'youtube': {
-                'player_client': ['android', 'web']
-            }
-        },
         'postprocessors': [{
             'key': 'FFmpegExtractAudio',
             'preferredcodec': 'mp3',
