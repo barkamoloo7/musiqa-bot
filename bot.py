@@ -191,7 +191,7 @@ def fmt_duration(sec):
 
 def clean_title(title: str) -> str:
     t = re.sub(
-        r"[\(\[].*?(free|download|prod|remix|out now|official|audio|video).*?[\)\]]",
+        r"[\(\[].*?(free|download|prod|remix|out now|official|audio|video|lyrics|mv).*?[\)\]]",
         "",
         title,
         flags=re.I
@@ -210,6 +210,7 @@ def cleanup_downloads():
 
 
 def search_songs(query: str, limit: int = 6):
+    """SoundCloud'dan qidiruv, topilmasa yoki DRM ko'p bo'lsa YouTube'dan qidiradi"""
     results = []
     sc_opts = {
         'quiet': True,
@@ -223,7 +224,7 @@ def search_songs(query: str, limit: int = 6):
 
     try:
         with yt_dlp.YoutubeDL(sc_opts) as ydl:
-            info = ydl.extract_info(f"scsearch{limit + 4}:{query}", download=False)
+            info = ydl.extract_info(f"scsearch{limit + 6}:{query}", download=False)
             entries = info.get('entries', []) if info else []
             for entry in entries:
                 if not entry:
@@ -246,6 +247,7 @@ def search_songs(query: str, limit: int = 6):
     except Exception as e:
         print(f"⚠️ SoundCloud qidiruv xatosi: {e}")
 
+    # SoundCloud natija bermasa — YouTube'dan qidiramiz
     if not results:
         yt_opts = {
             'quiet': True,
@@ -255,6 +257,7 @@ def search_songs(query: str, limit: int = 6):
             'nocheckcertificate': True,
             'extract_flat': True,
             'force_ipv4': True,
+            'impersonate': 'chrome',
         }
         if os.path.exists("cookies.txt") and os.path.getsize("cookies.txt") > 100:
             yt_opts['cookiefile'] = "cookies.txt"
@@ -338,12 +341,17 @@ def download_song(url: str, title: str = "Musiqa"):
         }],
         'http_headers': {
             'Accept-Language': 'en-US,en;q=0.9',
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         },
+        # YouTube JS challenge uchun Node.js va EJS
+        'js_runtimes': {'node': {}},
+        'remote_components': ['ejs:github'],
+        # TLS fingerprint ni Chrome qilib ko'rsatish (bot tekshiruvini kamaytiradi)
+        'impersonate': 'chrome',
     }
 
     # 1. SoundCloud urinishi
-    if "soundcloud.com" in url:
+    if url and "soundcloud.com" in url:
         sc_opts = dict(base_opts)
         sc_opts.update({
             'socket_timeout': 20,
@@ -351,12 +359,13 @@ def download_song(url: str, title: str = "Musiqa"):
             'fragment_retries': 0,
             'outtmpl': 'downloads/sc_%(id)s.%(ext)s',
         })
+        # SoundCloud uchun impersonate shart emas, lekin zarar qilmaydi
         try:
             mp3_file, final_title = _run_ydl(sc_opts, url)
             if os.path.exists(mp3_file):
                 return mp3_file, final_title or title
         except Exception as e:
-            print(f"⚠️ SoundCloud xatoligi: {e}. YouTube zaxiraga o'tamiz...")
+            print(f"⚠️ SoundCloud xatoligi (DRM yoki boshqa): {e}. YouTube zaxiraga o'tamiz...")
 
     # 2. YouTube zaxira strategiyalari
     search_query = clean_title(title)
@@ -365,36 +374,48 @@ def download_song(url: str, title: str = "Musiqa"):
     strategies = []
     has_cookies = os.path.exists("cookies.txt") and os.path.getsize("cookies.txt") > 100
 
+    # A: cookie + tv_simply / ios / web_embedded
     if has_cookies:
         opts_a = dict(base_opts)
         opts_a['cookiefile'] = "cookies.txt"
         opts_a['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
         opts_a['extractor_args'] = {
-            'youtube': {'player_client': ['web_embedded', 'web_safari', 'mweb']}
+            'youtube': {'player_client': ['tv_simply', 'ios', 'web_embedded']}
         }
         strategies.append(opts_a)
 
+    # B: cookie + android_vr / mweb / web_safari
+    if has_cookies:
         opts_b = dict(base_opts)
         opts_b['cookiefile'] = "cookies.txt"
         opts_b['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
         opts_b['extractor_args'] = {
-            'youtube': {'player_client': ['ios', 'tv_simply', 'android_vr']}
+            'youtube': {'player_client': ['android_vr', 'mweb', 'web_safari']}
         }
         strategies.append(opts_b)
 
+    # C: cookiesiz + tv_simply / ios / web_embedded
     opts_c = dict(base_opts)
     opts_c['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
     opts_c['extractor_args'] = {
-        'youtube': {'player_client': ['web_embedded', 'mweb', 'ios']}
+        'youtube': {'player_client': ['tv_simply', 'ios', 'web_embedded']}
     }
     strategies.append(opts_c)
 
+    # D: cookiesiz + android_vr / mweb
     opts_d = dict(base_opts)
     opts_d['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
     opts_d['extractor_args'] = {
-        'youtube': {'player_client': ['tv_simply', 'android_vr', 'tv']}
+        'youtube': {'player_client': ['android_vr', 'mweb']}
     }
     strategies.append(opts_d)
+
+    # E: default (yt-dlp o'zi tanlaydi), cookie bilan
+    if has_cookies:
+        opts_e = dict(base_opts)
+        opts_e['cookiefile'] = "cookies.txt"
+        opts_e['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
+        strategies.append(opts_e)
 
     last_err = None
     for i, opts in enumerate(strategies, 1):
@@ -671,7 +692,6 @@ async def start_web_server():
 
 async def main():
     cleanup_downloads()
-    # Telegram conflict xatosini oldini olish
     try:
         await bot.delete_webhook(drop_pending_updates=True)
     except Exception as e:
