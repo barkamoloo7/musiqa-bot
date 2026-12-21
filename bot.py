@@ -16,7 +16,7 @@ dp = Dispatcher()
 user_lang = {}
 search_results = {}
 SEARCH_CACHE = {}
-CACHE_TTL = 600  # 10 daqiqa
+CACHE_TTL = 600  # 10 daqiqa kesh
 
 TEXTS = {
     "uz_lat": {
@@ -132,20 +132,27 @@ def fmt_duration(sec):
 
 
 def clean_title(title: str) -> str:
-    t = re.sub(r"[\(\[].*?(free|download|prod|remix|out now|official).*?[\)\]]", "", title, flags=re.I)
+    t = re.sub(
+        r"[\(\[].*?(free|download|prod|remix|out now|official).*?[\)\]]",
+        "",
+        title,
+        flags=re.I
+    )
     return t.strip()[:100]
 
 
 def search_songs(query: str, limit: int = 6):
     """SoundCloud'dan tez qidiruv, topilmasa YouTube'dan qidiradi"""
     results = []
+
     sc_opts = {
         'quiet': True,
         'no_warnings': True,
         'noplaylist': True,
-        'socket_timeout': 8,
+        'socket_timeout': 12,
         'nocheckcertificate': True,
         'extract_flat': True,
+        'force_ipv4': True,
     }
 
     try:
@@ -171,18 +178,20 @@ def search_songs(query: str, limit: int = 6):
     except Exception as e:
         print(f"⚠️ SoundCloud qidiruv xatosi: {e}")
 
-    # Agar SoundCloud'dan natija chiqmasa — YouTube'dan qidiramiz
+    # SoundCloud natija bermasa — YouTube'dan qidiramiz
     if not results:
         yt_opts = {
             'quiet': True,
             'no_warnings': True,
             'noplaylist': True,
-            'socket_timeout': 10,
+            'socket_timeout': 15,
             'nocheckcertificate': True,
             'extract_flat': True,
+            'force_ipv4': True,
         }
-        if os.path.exists("cookies.txt"):
+        if os.path.exists("cookies.txt") and os.path.getsize("cookies.txt") > 100:
             yt_opts['cookiefile'] = "cookies.txt"
+
         try:
             with yt_dlp.YoutubeDL(yt_opts) as ydl:
                 info = ydl.extract_info(f"ytsearch{limit}:{query} audio", download=False)
@@ -194,7 +203,9 @@ def search_songs(query: str, limit: int = 6):
                     if duration and duration > 900:
                         continue
                     vid = entry.get('id')
-                    url = entry.get('url') or (f"https://www.youtube.com/watch?v={vid}" if vid else None)
+                    url = entry.get('url') or (
+                        f"https://www.youtube.com/watch?v={vid}" if vid else None
+                    )
                     if not url:
                         continue
                     results.append({
@@ -239,30 +250,43 @@ def _run_ydl(opts, target):
 
 def download_song(url: str, title: str = "Musiqa"):
     """
-    1) SoundCloud'dan tez urinish
-    2) YouTube zaxira: cookie bilan, keyin cookie'siz turli clientlar bilan
+    1) SoundCloud bo'lsa — avval SoundCloud'dan urinadi
+    2) DRM/xato bo'lsa yoki YouTube bo'lsa — YouTube zaxira strategiyalari
     """
     os.makedirs("downloads", exist_ok=True)
 
-    # 1. SoundCloud urinishi
-    sc_opts = {
+    base_opts = {
         'quiet': True,
         'no_warnings': True,
         'noplaylist': True,
-        'socket_timeout': 10,
-        'retries': 0,
-        'fragment_retries': 0,
+        'socket_timeout': 60,             # Uzunroq timeout (timeout error kamayadi)
+        'retries': 3,
+        'fragment_retries': 3,
+        'extractor_retries': 2,
         'nocheckcertificate': True,
+        'force_ipv4': True,               # Render IPv6 muammolarini chetlab o'tadi
+        'concurrent_fragment_downloads': 1,
         'format': 'bestaudio/best',
-        'outtmpl': 'downloads/sc_%(id)s.%(ext)s',
+        'outtmpl': 'downloads/%(id)s.%(ext)s',
         'postprocessors': [{
             'key': 'FFmpegExtractAudio',
             'preferredcodec': 'mp3',
             'preferredquality': '128',
         }],
+        'http_headers': {
+            'Accept-Language': 'en-US,en;q=0.9',
+        },
     }
 
+    # 1. SoundCloud urinishi
     if "soundcloud.com" in url:
+        sc_opts = dict(base_opts)
+        sc_opts.update({
+            'socket_timeout': 30,
+            'retries': 1,
+            'fragment_retries': 1,
+            'outtmpl': 'downloads/sc_%(id)s.%(ext)s',
+        })
         try:
             mp3_file, final_title = _run_ydl(sc_opts, url)
             if os.path.exists(mp3_file):
@@ -274,39 +298,32 @@ def download_song(url: str, title: str = "Musiqa"):
     search_query = clean_title(title)
     target = f"ytsearch1:{search_query} audio"
 
-    base_yt = {
-        'quiet': True,
-        'no_warnings': True,
-        'noplaylist': True,
-        'socket_timeout': 12,
-        'retries': 1,
-        'nocheckcertificate': True,
-        'format': 'bestaudio/best',
-        'outtmpl': 'downloads/yt_%(id)s.%(ext)s',
-        'postprocessors': [{
-            'key': 'FFmpegExtractAudio',
-            'preferredcodec': 'mp3',
-            'preferredquality': '128',
-        }],
-    }
-
     strategies = []
 
-    # A: cookie bilan + tv/web_safari
+    # A: cookies.txt bilan + tv/web_safari/mweb
     if os.path.exists("cookies.txt") and os.path.getsize("cookies.txt") > 100:
-        opts_a = dict(base_yt)
+        opts_a = dict(base_opts)
         opts_a['cookiefile'] = "cookies.txt"
-        opts_a['extractor_args'] = {'youtube': {'player_client': ['tv', 'web_safari', 'mweb']}}
+        opts_a['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
+        opts_a['extractor_args'] = {
+            'youtube': {'player_client': ['tv', 'web_safari', 'mweb']}
+        }
         strategies.append(opts_a)
 
-    # B: cookie'siz + android_vr / ios / tv
-    opts_b = dict(base_yt)
-    opts_b['extractor_args'] = {'youtube': {'player_client': ['android_vr', 'ios', 'tv']}}
+    # B: cookiesiz + android_vr / ios / tv
+    opts_b = dict(base_opts)
+    opts_b['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
+    opts_b['extractor_args'] = {
+        'youtube': {'player_client': ['android_vr', 'ios', 'tv']}
+    }
     strategies.append(opts_b)
 
-    # C: oddiy web + nodejs
-    opts_c = dict(base_yt)
-    opts_c['extractor_args'] = {'youtube': {'player_client': ['web_safari', 'mweb']}}
+    # C: oddiy web_safari / mweb
+    opts_c = dict(base_opts)
+    opts_c['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
+    opts_c['extractor_args'] = {
+        'youtube': {'player_client': ['web_safari', 'mweb']}
+    }
     strategies.append(opts_c)
 
     last_err = None
@@ -459,7 +476,7 @@ async def download_selected(callback: types.CallbackQuery):
 
         file_path, final_title = await asyncio.wait_for(
             asyncio.to_thread(download_song, url, title),
-            timeout=75
+            timeout=120
         )
 
         if file_path and os.path.exists(file_path):
@@ -505,7 +522,8 @@ async def main():
     await start_web_server()
     await set_bot_commands()
     print("🚀🎵 Bot muvaffaqiyatli ishga tushdi!...")
-    await dp.start_polling(bot, polling_timeout=10)
+    # handle_signals=False — Render SIGTERM signalida pollingni buzmasligi uchun
+    await dp.start_polling(bot, polling_timeout=10, handle_signals=False)
 
 
 if __name__ == "__main__":
