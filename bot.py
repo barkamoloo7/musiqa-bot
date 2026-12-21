@@ -1,19 +1,18 @@
 import asyncio
 import os
+from aiohttp import web
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart
 from aiogram.types import FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton, BotCommand
 import yt_dlp
 
-# BotFather'dan olingan YANGI tokenni shu yerga qo'ying
+# Render.com Environment Variables bo'limidan BOT_TOKEN ni o'qiydi
 TOKEN = os.getenv("BOT_TOKEN")
-
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
 
 user_lang = {}
-# Qidiruv natijalarini vaqtincha saqlash
 search_results = {}
 
 TEXTS = {
@@ -203,7 +202,7 @@ async def search_handler(message: types.Message):
 
         list_text = ""
         for idx, item in enumerate(results, 1):
-            title = item['title'][:60]  # Juda uzun nomlarni qisqartiramiz
+            title = item['title'][:60]
             list_text += f"{idx}. {title}\n"
 
         await status_msg.edit_text(
@@ -244,7 +243,23 @@ async def download_selected(callback: types.CallbackQuery):
         print(f"Yuklab olish xatoligi: {e}")
 
 
+# Render.com Web Service uchun port ochuvchi kichik server
+async def handle(request):
+    return web.Response(text="Bot ishlayapti!")
+
+
+async def start_web_server():
+    app = web.Application()
+    app.router.add_get("/", handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.environ.get("PORT", 8080))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+
+
 async def main():
+    await start_web_server()
     await set_bot_commands()
     print("Bot muvaffaqiyatli ishga tushdi!...")
     await dp.start_polling(bot)
