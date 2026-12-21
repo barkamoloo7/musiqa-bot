@@ -1,4 +1,5 @@
 import asyncio
+import glob
 import os
 import re
 import time
@@ -18,6 +19,9 @@ search_results = {}
 SEARCH_CACHE = {}
 CACHE_TTL = 600  # 10 daqiqa kesh
 
+# Bir vaqtda faqat 1 ta yuklab olish (Render 512MB RAM uchun SIGTERM/OOM oldini oladi)
+download_sem = asyncio.Semaphore(1)
+
 TEXTS = {
     "uz_lat": {
         "welcome": (
@@ -32,6 +36,7 @@ TEXTS = {
         "not_found": "❌😔 Kechirasiz, qo‘shiqni topib bo‘lmadi. Boshqa nom bilan urinib ko‘ring.",
         "error": "⚠️❌ Yuklab olishda xatolik yuz berdi. Boshqa qo‘shiqni tanlab ko‘ring.",
         "timeout": "⏰❌ Vaqt tugadi, qo‘shiq juda sekin yuklanmoqda. Boshqa qo‘shiqni tanlab ko‘ring.",
+        "busy": "⏳⏸ Hozir boshqa qo‘shiq yuklanmoqda. Iltimos, biroz kuting...",
         "about": (
             "ℹ️🤖 <b>Bot haqida</b>\n\n"
             "🎵 Bu bot musiqalarni topib, MP3 formatda yuklab beradi.\n"
@@ -52,6 +57,7 @@ TEXTS = {
         "not_found": "❌😔 Кечирасиз, қўшиқни топиб бўлмади. Бошқа ном билан уриниб кўринг.",
         "error": "⚠️❌ Юклаб олишда хатолик юз берди. Бошқа қўшиқни танлаб кўринг.",
         "timeout": "⏰❌ Вақт тугади, қўшиқ жуда секин юкланмоқда. Бошқа қўшиқни танлаб кўринг.",
+        "busy": "⏳⏸ Ҳозир бошқа қўшиқ юкланмоқда. Илтимос, бироз кутинг...",
         "about": (
             "ℹ️🤖 <b>Бот ҳақида</b>\n\n"
             "🎵 Бу бот мусиқаларни топиб, MP3 форматда юклаб беради.\n"
@@ -72,6 +78,7 @@ TEXTS = {
         "not_found": "❌😔 Извините, песня не найдена. Попробуйте другое название.",
         "error": "⚠️❌ Ошибка при скачивании. Попробуйте выбрать другую песню.",
         "timeout": "⏰❌ Время вышло, песня скачивается слишком медленно. Попробуйте другую.",
+        "busy": "⏳⏸ Сейчас скачивается другая песня. Пожалуйста, подождите...",
         "about": (
             "ℹ️🤖 <b>О боте</b>\n\n"
             "🎵 Этот бот ищет и скачивает музыку в формате MP3.\n"
@@ -92,6 +99,7 @@ TEXTS = {
         "not_found": "❌😔 Sorry, the song could not be found. Try another name.",
         "error": "⚠️❌ Download error. Try selecting another song.",
         "timeout": "⏰❌ Timeout, song is downloading too slowly. Try another song.",
+        "busy": "⏳⏸ Another song is downloading right now. Please wait...",
         "about": (
             "ℹ️🤖 <b>About the bot</b>\n\n"
             "🎵 This bot searches and downloads music as MP3.\n"
@@ -133,12 +141,23 @@ def fmt_duration(sec):
 
 def clean_title(title: str) -> str:
     t = re.sub(
-        r"[\(\[].*?(free|download|prod|remix|out now|official).*?[\)\]]",
+        r"[\(\[].*?(free|download|prod|remix|out now|official|audio|video).*?[\)\]]",
         "",
         title,
         flags=re.I
     )
     return t.strip()[:100]
+
+
+def cleanup_downloads():
+    """Eski yuklamalarni tozalash"""
+    os.makedirs("downloads", exist_ok=True)
+    for f in glob.glob("downloads/*"):
+        try:
+            if os.path.isfile(f):
+                os.remove(f)
+        except OSError:
+            pass
 
 
 def search_songs(query: str, limit: int = 6):
@@ -164,6 +183,9 @@ def search_songs(query: str, limit: int = 6):
                     continue
                 duration = entry.get('duration')
                 if duration and duration > 900:
+                    continue
+                # DRM belgilangan bo'lsa o'tkazib yuboramiz
+                if entry.get('is_drm') or entry.get('has_drm'):
                     continue
                 url = entry.get('url') or entry.get('webpage_url')
                 if not url:
@@ -249,22 +271,18 @@ def _run_ydl(opts, target):
 
 
 def download_song(url: str, title: str = "Musiqa"):
-    """
-    1) SoundCloud bo'lsa — avval SoundCloud'dan urinadi
-    2) DRM/xato bo'lsa yoki YouTube bo'lsa — YouTube zaxira strategiyalari
-    """
     os.makedirs("downloads", exist_ok=True)
 
     base_opts = {
         'quiet': True,
         'no_warnings': True,
         'noplaylist': True,
-        'socket_timeout': 60,             # Uzunroq timeout (timeout error kamayadi)
-        'retries': 3,
-        'fragment_retries': 3,
-        'extractor_retries': 2,
+        'socket_timeout': 45,
+        'retries': 2,
+        'fragment_retries': 2,
+        'extractor_retries': 1,
         'nocheckcertificate': True,
-        'force_ipv4': True,               # Render IPv6 muammolarini chetlab o'tadi
+        'force_ipv4': True,
         'concurrent_fragment_downloads': 1,
         'format': 'bestaudio/best',
         'outtmpl': 'downloads/%(id)s.%(ext)s',
@@ -275,16 +293,17 @@ def download_song(url: str, title: str = "Musiqa"):
         }],
         'http_headers': {
             'Accept-Language': 'en-US,en;q=0.9',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         },
     }
 
-    # 1. SoundCloud urinishi
+    # 1. SoundCloud urinishi (tez muvaffaqiyatsiz bo'lishi uchun qisqa timeout)
     if "soundcloud.com" in url:
         sc_opts = dict(base_opts)
         sc_opts.update({
-            'socket_timeout': 30,
-            'retries': 1,
-            'fragment_retries': 1,
+            'socket_timeout': 20,
+            'retries': 0,
+            'fragment_retries': 0,
             'outtmpl': 'downloads/sc_%(id)s.%(ext)s',
         })
         try:
@@ -292,39 +311,50 @@ def download_song(url: str, title: str = "Musiqa"):
             if os.path.exists(mp3_file):
                 return mp3_file, final_title or title
         except Exception as e:
-            print(f"⚠️ SoundCloud xatoligi: {e}. YouTube zaxiraga o'tamiz...")
+            print(f"⚠️ SoundCloud xatoligi (DRM yoki boshqa): {e}. YouTube zaxiraga o'tamiz...")
 
     # 2. YouTube zaxira strategiyalari
     search_query = clean_title(title)
     target = f"ytsearch1:{search_query} audio"
 
     strategies = []
+    has_cookies = os.path.exists("cookies.txt") and os.path.getsize("cookies.txt") > 100
 
-    # A: cookies.txt bilan + tv/web_safari/mweb
-    if os.path.exists("cookies.txt") and os.path.getsize("cookies.txt") > 100:
+    # A: cookies + web_embedded / web_safari / mweb (eng ishonchlisi)
+    if has_cookies:
         opts_a = dict(base_opts)
         opts_a['cookiefile'] = "cookies.txt"
         opts_a['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
         opts_a['extractor_args'] = {
-            'youtube': {'player_client': ['tv', 'web_safari', 'mweb']}
+            'youtube': {'player_client': ['web_embedded', 'web_safari', 'mweb']}
         }
         strategies.append(opts_a)
 
-    # B: cookiesiz + android_vr / ios / tv
-    opts_b = dict(base_opts)
-    opts_b['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
-    opts_b['extractor_args'] = {
-        'youtube': {'player_client': ['android_vr', 'ios', 'tv']}
-    }
-    strategies.append(opts_b)
+    # B: cookies + ios / android / tv_simply
+    if has_cookies:
+        opts_b = dict(base_opts)
+        opts_b['cookiefile'] = "cookies.txt"
+        opts_b['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
+        opts_b['extractor_args'] = {
+            'youtube': {'player_client': ['ios', 'tv_simply', 'android_vr']}
+        }
+        strategies.append(opts_b)
 
-    # C: oddiy web_safari / mweb
+    # C: cookiesiz + web_embedded / mweb
     opts_c = dict(base_opts)
     opts_c['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
     opts_c['extractor_args'] = {
-        'youtube': {'player_client': ['web_safari', 'mweb']}
+        'youtube': {'player_client': ['web_embedded', 'mweb', 'ios']}
     }
     strategies.append(opts_c)
+
+    # D: TV / android_vr (cookiesiz)
+    opts_d = dict(base_opts)
+    opts_d['outtmpl'] = 'downloads/yt_%(id)s.%(ext)s'
+    opts_d['extractor_args'] = {
+        'youtube': {'player_client': ['tv_simply', 'android_vr', 'tv']}
+    }
+    strategies.append(opts_d)
 
     last_err = None
     for i, opts in enumerate(strategies, 1):
@@ -465,43 +495,54 @@ async def download_selected(callback: types.CallbackQuery):
         await callback.answer("⚠️ Eski qidiruv. Qaytadan qidiring.", show_alert=True)
         return
 
+    if download_sem.locked():
+        await callback.answer(TEXTS[lang_code]["busy"], show_alert=True)
+        return
+
     await callback.answer("⏳ Yuklab olinmoqda...")
 
     status_msg = await callback.message.answer(TEXTS[lang_code]["downloading"])
     file_path = None
 
-    try:
-        url = results[idx]['url']
-        title = results[idx]['title']
+    async with download_sem:
+        try:
+            url = results[idx]['url']
+            title = results[idx]['title']
 
-        file_path, final_title = await asyncio.wait_for(
-            asyncio.to_thread(download_song, url, title),
-            timeout=120
-        )
-
-        if file_path and os.path.exists(file_path):
-            audio = FSInputFile(file_path)
-            await callback.message.answer_audio(
-                audio=audio,
-                title=(final_title or title)[:60],
-                performer="🎵 Musiqa Bot",
-                caption="🎵 @uz_musiqa_qidir1_bot\n👤 Egasi: Muhammadamin ✨"
+            file_path, final_title = await asyncio.wait_for(
+                asyncio.to_thread(download_song, url, title),
+                timeout=120
             )
-            await status_msg.delete()
-        else:
-            await status_msg.edit_text(TEXTS[lang_code]["error"])
 
-    except asyncio.TimeoutError:
-        await status_msg.edit_text(TEXTS[lang_code]["timeout"])
-    except Exception as e:
-        await status_msg.edit_text(TEXTS[lang_code]["error"])
-        print(f"❌ Yuklab olish xatoligi: {e}")
-    finally:
-        if file_path and os.path.exists(file_path):
-            try:
-                os.remove(file_path)
-            except OSError:
-                pass
+            if file_path and os.path.exists(file_path):
+                # Telegram 50MB limitini tekshirish
+                size_mb = os.path.getsize(file_path) / (1024 * 1024)
+                if size_mb > 49:
+                    await status_msg.edit_text("⚠️ Fayl hajmi 50MB dan katta, Telegram yuborolmaydi 😔")
+                    return
+
+                audio = FSInputFile(file_path)
+                await callback.message.answer_audio(
+                    audio=audio,
+                    title=(final_title or title)[:60],
+                    performer="🎵 Musiqa Bot",
+                    caption="🎵 @uz_musiqa_qidir1_bot\n👤 Egasi: Muhammadamin ✨"
+                )
+                await status_msg.delete()
+            else:
+                await status_msg.edit_text(TEXTS[lang_code]["error"])
+
+        except asyncio.TimeoutError:
+            await status_msg.edit_text(TEXTS[lang_code]["timeout"])
+        except Exception as e:
+            await status_msg.edit_text(TEXTS[lang_code]["error"])
+            print(f"❌ Yuklab olish xatoligi: {e}")
+        finally:
+            if file_path and os.path.exists(file_path):
+                try:
+                    os.remove(file_path)
+                except OSError:
+                    pass
 
 
 async def handle(request):
@@ -519,10 +560,10 @@ async def start_web_server():
 
 
 async def main():
+    cleanup_downloads()
     await start_web_server()
     await set_bot_commands()
     print("🚀🎵 Bot muvaffaqiyatli ishga tushdi!...")
-    # handle_signals=False — Render SIGTERM signalida pollingni buzmasligi uchun
     await dp.start_polling(bot, polling_timeout=10, handle_signals=False)
 
 
